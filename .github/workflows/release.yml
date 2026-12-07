@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+    env:
+      PIO_ENV: seeed_xiao_esp32s3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Build firmware
+        run: pio run -e "$PIO_ENV"
+
+      - name: Package release assets
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          BUILD=".pio/build/${PIO_ENV}"
+          OUT="dist"
+          mkdir -p "$OUT"
+
+          BOOT_APP0=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          ESPTOOL=~/.platformio/packages/tool-esptoolpy/esptool.py
+
+          cp "${BUILD}/firmware.bin"    "${OUT}/firmware-${TAG}.bin"
+          cp "${BUILD}/bootloader.bin"  "${OUT}/bootloader-${TAG}.bin"
+          cp "${BUILD}/partitions.bin"  "${OUT}/partitions-${TAG}.bin"
+          cp "$BOOT_APP0"               "${OUT}/boot_app0.bin"
+
+          # Single image flashable at 0x0 (esptool / web flashers)
+          python "$ESPTOOL" --chip esp32s3 merge_bin \
+            -o "${OUT}/xiao-ble-fingerprinter-${TAG}-factory.bin" \
+            --flash_mode keep --flash_freq keep --flash_size 8MB \
+            0x0000  "${BUILD}/bootloader.bin" \
+            0x8000  "${BUILD}/partitions.bin" \
+            0xe000  "$BOOT_APP0" \
+            0x10000 "${BUILD}/firmware.bin"
+
+          (cd "$OUT" && sha256sum * > SHA256SUMS.txt)
+          ls -l "$OUT"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<EOF
+          Firmware for the Seeed Studio XIAO ESP32-S3.
+
+          **Easiest:** flash the merged factory image at offset \`0x0\`:
+          \`\`\`
+          esptool.py --chip esp32s3 write_flash 0x0 xiao-ble-fingerprinter-${GITHUB_REF_NAME}-factory.bin
+          \`\`\`
+
+          **App-only update** (bootloader/partitions already present): flash \`firmware-${GITHUB_REF_NAME}.bin\` at \`0x10000\`.
+          EOF
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md \
+            --verify-tag
