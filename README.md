@@ -22,7 +22,7 @@ time, so there is no separate filesystem upload.
 
 ## Use
 
-1. Power the board, then join Wi-Fi **`XIAO-RF-NODE`** from your phone.
+1. Power the board, then join Wi-Fi **`BLE-Fingerprinter`** from your phone.
 2. The captive portal opens the dashboard. If it doesn't, browse to
    `http://192.168.4.1`. For Geiger audio, open it in Safari or Chrome rather
    than the captive-portal sheet, because the sheet may block Web Audio.

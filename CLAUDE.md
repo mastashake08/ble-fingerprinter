@@ -83,7 +83,7 @@ Implement a **Rolling Time-Bucket Filter**:
 
 ### D. Mobile WebSocket Dashboard (`data/index.html` & `web_server.cpp`)
 
-* Spin up SoftAP `XIAO-RF-NODE` (`192.168.4.1`) with Captive Portal DNS redirection so an iPhone connects and opens the dashboard automatically.
+* Spin up SoftAP `BLE-Fingerprinter` (`192.168.4.1`) with Captive Portal DNS redirection so an iPhone connects and opens the dashboard automatically.
 * Push compact JSON state frames over WebSocket (`/ws`) every **1,000 ms** (never push on every single BLE packet callback, which will starve the TCP/IP stack):
 
   ```json

@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 // ----- SoftAP / dashboard ---------------------------------------------------
-#define AP_SSID               "XIAO-RF-NODE"
+#define AP_SSID               "BLE-Fingerprinter"
 #define AP_PASSWORD           ""            // "" = open network (easiest captive-portal flow).
                                             // Set >= 8 chars to require WPA2.
 #define AP_CHANNEL            6

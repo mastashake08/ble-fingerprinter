@@ -1,4 +1,4 @@
-name: Release
+name: BLE Fingerprinter Release
 
 on:
   push:
@@ -52,7 +52,7 @@ jobs:
 
           # Single image flashable at 0x0 (esptool / web flashers)
           python "$ESPTOOL" --chip esp32s3 merge_bin \
-            -o "${OUT}/xiao-ble-fingerprinter-${TAG}-factory.bin" \
+            -o "${OUT}/ble-fingerprinter-${TAG}-factory.bin" \
             --flash_mode keep --flash_freq keep --flash_size 8MB \
             0x0000  "${BUILD}/bootloader.bin" \
             0x8000  "${BUILD}/partitions.bin" \
@@ -71,7 +71,7 @@ jobs:
 
           **Easiest:** flash the merged factory image at offset \`0x0\`:
           \`\`\`
-          esptool.py --chip esp32s3 write_flash 0x0 xiao-ble-fingerprinter-${GITHUB_REF_NAME}-factory.bin
+          esptool.py --chip esp32s3 write_flash 0x0 ble-fingerprinter-${GITHUB_REF_NAME}-factory.bin
           \`\`\`
 
           **App-only update** (bootloader/partitions already present): flash \`firmware-${GITHUB_REF_NAME}.bin\` at \`0x10000\`.
