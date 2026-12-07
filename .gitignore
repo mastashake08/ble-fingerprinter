@@ -1,0 +1,22 @@
+# PlatformIO
+.pio/
+.pioenvs/
+.piolibdeps/
+.tmp/
+
+# Editors / IDEs
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*~
+
+# macOS
+.DS_Store
+._*
+
+# Build artifacts & captures
+*.bin
+*.elf
+*.map
+*.csv

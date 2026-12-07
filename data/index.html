@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0e13">
+<title>XIAO RF Node · BLE Fingerprinter</title>
+<style>
+:root{
+  --bg:#0b0e13;--panel:#131820;--panel2:#1a212c;--line:#252e3b;--txt:#e6ebf2;--dim:#8a96a8;
+  --red:#ff4d5e;--amber:#ffb340;--green:#35d07f;--blue:#4da3ff;--violet:#b18cff;--cyan:#38d6e0;
+  --r:12px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--txt);
+  font:15px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 16px)}
+header{position:sticky;top:0;z-index:5;background:rgba(11,14,19,.94);backdrop-filter:blur(8px);
+  padding:12px 14px 10px;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.2px}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--red);flex:none}
+.dot.ok{background:var(--green);box-shadow:0 0 8px var(--green)}
+.meta{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
+main{padding:12px 12px 0;max-width:720px;margin:0 auto}
+.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.chip{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 6px;text-align:center}
+.chip b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
+.chip span{font-size:10.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
+.chip.hot{border-color:var(--amber)} .chip.hot b{color:var(--amber)}
+.toggle{display:flex;align-items:center;justify-content:space-between;background:var(--panel);
+  border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
+.toggle small{display:block;color:var(--dim);font-size:12px}
+.sw{position:relative;width:48px;height:28px;flex:none}
+.sw input{opacity:0;width:0;height:0}
+.sw i{position:absolute;inset:0;border-radius:14px;background:var(--line);transition:.2s}
+.sw i:after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}
+.sw input:checked+i{background:var(--green)}
+.sw input:checked+i:after{transform:translateX(20px)}
+section h2{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:14px 2px 8px;font-weight:600}
+#alerts .card{border-color:var(--red);background:linear-gradient(180deg,rgba(255,77,94,.12),var(--panel))}
+.empty{color:var(--dim);font-size:13px;padding:10px 4px}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin:4px 0 10px;scrollbar-width:none}
+.tabs button{flex:none}
+button{font:inherit;font-size:13px;color:var(--txt);background:var(--panel2);border:1px solid var(--line);
+  border-radius:9px;padding:7px 11px;cursor:pointer}
+button.on{background:var(--blue);border-color:var(--blue);color:#06101d;font-weight:600}
+button.warn{color:var(--amber)}
+button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 11px;margin-bottom:8px}
+.card.ign{opacity:.5}
+.card.locked{border-color:var(--cyan)}
+.top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.badge{display:inline-block;font-size:10.5px;font-weight:700;letter-spacing:.3px;padding:2px 6px;border-radius:6px;
+  background:var(--panel2);color:var(--dim);white-space:nowrap}
+.b-tracker{background:rgba(255,179,64,.16);color:var(--amber)}
+.b-surv{background:rgba(255,77,94,.16);color:var(--red)}
+.b-apple{background:rgba(77,163,255,.14);color:var(--blue)}
+.b-meta{background:rgba(177,140,255,.16);color:var(--violet)}
+.b-fol{background:var(--red);color:#fff}
+.title{font-weight:600;margin-top:3px;word-break:break-word}
+.id{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim)}
+.rssi{text-align:right;font-variant-numeric:tabular-nums;flex:none}
+.rssi b{font-size:20px}
+.bar{height:5px;border-radius:3px;background:var(--line);margin:8px 0 6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--green);border-radius:3px}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap}
+.bk{display:flex;gap:3px;align-items:center}
+.bk i{width:9px;height:9px;border-radius:2px;background:var(--line)}
+.bk i.on{background:var(--amber)}
+.facts{font-size:12px;color:var(--dim)}
+.acts{display:flex;gap:6px}
+#stats{color:var(--dim);font-size:11.5px;text-align:center;margin:16px 0 4px;font-variant-numeric:tabular-nums}
+/* Geiger lock sheet */
+#lock{position:fixed;inset:0;z-index:20;background:rgba(5,7,10,.97);display:none;flex-direction:column;
+  padding:calc(env(safe-area-inset-top) + 14px) 18px calc(env(safe-area-inset-bottom) + 18px)}
+#lock.show{display:flex}
+#lock .big{font-size:84px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;margin:18px 0 0;line-height:1}
+#lock .unit{text-align:center;color:var(--dim);margin-bottom:14px}
+#lock .gauge{height:18px;border-radius:9px;background:var(--line);overflow:hidden}
+#lock .gauge i{display:block;height:100%;transition:width .2s,background .2s}
+#lock canvas{width:100%;height:140px;margin:16px 0;background:var(--panel);border-radius:var(--r)}
+#lock .lost{color:var(--amber);text-align:center;min-height:20px;font-weight:600}
+#lock .btns{display:flex;gap:8px;margin-top:auto}
+#lock .btns button{flex:1;padding:14px;font-size:15px}
+</style>
+</head>
+<body>
+<header>
+  <div class="row between">
+    <div class="row"><span id="conn" class="dot"></span><h1>XIAO RF Node · BLE</h1></div>
+    <div class="meta" id="hdr">connecting…</div>
+  </div>
+</header>
+
+<main>
+  <div class="chips" id="chips"></div>
+
+  <label class="toggle">
+    <div><b>Moving Mode</b><small>You are walking or driving: any device that keeps appearing gets flagged</small></div>
+    <span class="sw"><input type="checkbox" id="moving"><i></i></span>
+  </label>
+
+  <section>
+    <h2>Following alerts</h2>
+    <div id="alerts"><div class="empty">No persistent devices following you.</div></div>
+  </section>
+
+  <section>
+    <h2>Devices <span id="devcount"></span></h2>
+    <div class="tabs" id="tabs">
+      <button data-f="all" class="on">All</button>
+      <button data-f="trk">Trackers</button>
+      <button data-f="surv">Surveillance</button>
+      <button data-f="apple">Apple</button>
+      <button data-f="ign">Ignored</button>
+    </div>
+    <div id="devices"></div>
+    <div style="text-align:center;margin-top:10px"><button id="clearIgn" class="warn">Clear ignore list</button></div>
+  </section>
+
+  <div id="stats"></div>
+</main>
+
+<div id="lock">
+  <div class="row between">
+    <div><div class="badge" id="lkType">—</div><div class="title" id="lkTitle">—</div><div class="id" id="lkId"></div></div>
+  </div>
+  <div class="big" id="lkRssi">--</div>
+  <div class="unit">dBm (smoothed <span id="lkEma">--</span>)</div>
+  <div class="gauge"><i id="lkGauge"></i></div>
+  <canvas id="spark" width="600" height="140"></canvas>
+  <div class="lost" id="lkLost"></div>
+  <div class="btns">
+    <button id="lkAudio">🔊 Geiger audio: off</button>
+    <button id="lkClose" class="danger">Release lock</button>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+
+const TRACKERS = new Set(["APPLE_AIRTAG","APPLE_FINDMY_ACCESSORY","SAMSUNG_SMARTTAG","TILE_TRACKER"]);
+const SURV = new Set(["AXON_DEVICE","FLOCK_ALPR","META_SMART_GLASSES"]);
+const LABEL = {
+  APPLE_AIRTAG:"AirTag", APPLE_FINDMY_ACCESSORY:"Find My tracker", APPLE_FINDMY_DEVICE:"Find My (Apple device)",
+  APPLE_AIRPODS:"AirPods", APPLE_NEARBY_INFO:"iPhone/iPad/Mac", APPLE_OTHER:"Apple",
+  SAMSUNG_SMARTTAG:"SmartTag", TILE_TRACKER:"Tile", META_SMART_GLASSES:"Meta glasses",
+  AXON_DEVICE:"Axon", FLOCK_ALPR:"Flock ALPR", RANDOMIZED_BLE:"Randomized", GENERIC_BLE:"BLE", UNKNOWN:"Unknown"
+};
+const badgeClass = (t) => TRACKERS.has(t) ? "b-tracker" : t === "META_SMART_GLASSES" ? "b-meta"
+  : SURV.has(t) ? "b-surv" : t.startsWith("APPLE") ? "b-apple" : "";
+
+let ws, state = null, filter = "all", lockK = null, lockMeta = null;
+let retry = 500;
+
+// ---------------------------------------------------------------- WebSocket
+function connect() {
+  ws = new WebSocket(`ws://${location.host || "192.168.4.1"}/ws`);
+  ws.onopen = () => { $("#conn").classList.add("ok"); retry = 500; if (lockK) send({cmd:"lock", k:lockK}); };
+  ws.onclose = () => { $("#conn").classList.remove("ok"); $("#hdr").textContent = "reconnecting…";
+                       setTimeout(connect, retry); retry = Math.min(retry * 2, 5000); };
+  ws.onerror = () => ws.close();
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === "state") { state = m; render(); }
+    else if (m.t === "lock" && m.k === lockK) onLockFrame(m);
+  };
+}
+const send = (o) => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+// ---------------------------------------------------------------- Rendering
+const fmtUp = (s) => { const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
+  return (h ? h + "h " : "") + m + "m " + String(x).padStart(2,"0") + "s"; };
+const pct = (r) => Math.max(0, Math.min(100, (r + 100) * 100 / 65));   // -100..-35 dBm
+const rssiColor = (r) => r > -55 ? "var(--red)" : r > -70 ? "var(--amber)" : "var(--green)";
+
+function bucketDots(bf) {
+  let h = "";
+  for (let i = 5; i >= 0; i--) h += `<i class="${(bf >> i) & 1 ? "on" : ""}"></i>`;   // oldest -> newest
+  return `<span class="bk" title="last 6 × 5-min buckets">${h}</span>`;
+}
+
+function deviceCard(d, isAlert) {
+  const t = d.type, cls = ["card"];
+  if (d.ign) cls.push("ign");
+  if (d.k === lockK) cls.push("locked");
+  const title = esc(d.name || d.vendor || LABEL[t]);
+  const extra = [];
+  if (d.fm) extra.push(d.fm === "separated" ? "away from owner" : "near owner");
+  if (d.bat !== undefined) extra.push("batt " + ["full","med","low","crit"][d.bat]);
+  const r = d.rssi ?? -100;
+  return `<div class="${cls.join(" ")}" data-k="${esc(d.k)}">
+    <div class="top">
+      <div>
+        <span class="badge ${badgeClass(t)}">${esc(LABEL[t] || t)}</span>
+        ${d.fol || isAlert ? '<span class="badge b-fol">FOLLOWING</span>' : ""}
+        <div class="title">${title}</div>
+        <div class="id">${esc(d.id)}${d.rnd ? " · random" : ""}</div>
+      </div>
+      <div class="rssi"><b style="color:${rssiColor(r)}">${r}</b><div class="meta">dBm</div></div>
+    </div>
+    <div class="bar"><i style="width:${pct(r)}%;background:${rssiColor(r)}"></i></div>
+    <div class="foot">
+      <div class="row">${d.bf !== undefined ? bucketDots(d.bf) : ""}
+        <span class="facts">${d.buckets}/6 · ${d.duration_m}m${d.spread !== undefined ? " · Δ" + d.spread + "dB" : ""}${extra.length ? " · " + esc(extra.join(", ")) : ""}${d.age_s > 5 ? " · " + d.age_s + "s ago" : ""}</span>
+      </div>
+      <div class="acts">
+        <button data-act="lock">${d.k === lockK ? "Locked" : "Lock"}</button>
+        <button data-act="ignore" data-on="${d.ign ? 0 : 1}" class="warn">${d.ign ? "Unignore" : "Ignore"}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function passes(d) {
+  switch (filter) {
+    case "trk": return TRACKERS.has(d.type);
+    case "surv": return SURV.has(d.type);
+    case "apple": return d.type.startsWith("APPLE");
+    case "ign": return !!d.ign;
+    default: return true;
+  }
+}
+
+// Client-side stable order (priority group, then 5 dB RSSI bands, then key)
+// so rows don't jump under the user's finger every second.
+const prio = (d) => d.fol ? 0 : d.k === lockK ? 1 : TRACKERS.has(d.type) ? 2 : SURV.has(d.type) ? 3 : 4;
+const band = (d) => Math.floor((d.rssi ?? -100) / 5);
+
+function render() {
+  const s = state, c = s.counts;
+  $("#hdr").textContent = `up ${fmtUp(s.uptime_s)} · bucket ${s.active_bucket}`;
+  const chips = [["AirTag", c.airtag], ["Find My", c.findmy], ["SmartTag", c.smarttag], ["Tile", c.tile],
+                 ["Meta", c.meta_glasses], ["Axon", c.axon], ["Flock", c.flock], ["Nearby", c.total]];
+  $("#chips").innerHTML = chips.map(([n, v], i) =>
+    `<div class="chip ${v && i < 7 ? "hot" : ""}"><b>${v}</b><span>${n}</span></div>`).join("");
+  $("#moving").checked = !!s.moving;
+
+  const byK = new Map(s.devices.map(d => [d.k, d]));
+  $("#alerts").innerHTML = s.alerts.length
+    ? s.alerts.map(a => deviceCard({...a, ...(byK.get(a.k) || {})}, true)).join("")
+    : '<div class="empty">No persistent devices following you.</div>';
+
+  const list = s.devices.filter(passes).sort((a, b) =>
+    prio(a) - prio(b) || band(b) - band(a) || (a.k < b.k ? -1 : 1));
+  $("#devices").innerHTML = list.length ? list.map(d => deviceCard(d)).join("")
+    : '<div class="empty">Nothing in this view.</div>';
+  $("#devcount").textContent = `· ${s.devices_total} visible`;
+
+  const st = s.stats || {};
+  $("#stats").textContent = `adv ${st.adv} · dropped ${st.drop} · tracked ${c.tracked} · ignored ${s.ignored}` +
+    ` · heap ${Math.round(st.heap/1024)}k · psram ${Math.round(st.psram/1024)}k`;
+
+  if (lockK) { const d = byK.get(lockK); if (d) lockMeta = d; paintLockMeta(); }
+}
+
+// ---------------------------------------------------------------- Actions
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const k = b.closest("[data-k]").dataset.k;
+  if (b.dataset.act === "ignore") send({cmd:"ignore", k, on: b.dataset.on === "1"});
+  if (b.dataset.act === "lock") openLock(k);
+});
+$("#tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  filter = b.dataset.f;
+  [...$("#tabs").children].forEach(x => x.classList.toggle("on", x === b));
+  if (state) render();
+});
+$("#moving").addEventListener("change", (e) => send({cmd:"moving", on: e.target.checked}));
+$("#clearIgn").addEventListener("click", () => { if (confirm("Clear the whole ignore list?")) send({cmd:"clear_ignored"}); });
+
+// ---------------------------------------------------------------- Geiger lock
+let audioCtx = null, audioOn = false, clickTimer = null, lastEma = -100, lastAge = 0;
+const hist = [];
+
+function openLock(k) {
+  lockK = k; hist.length = 0;
+  lockMeta = state?.devices.find(d => d.k === k) || state?.alerts.find(d => d.k === k) || null;
+  send({cmd:"lock", k});
+  $("#lock").classList.add("show");
+  paintLockMeta();
+}
+function closeLock() {
+  send({cmd:"lock", k:""});
+  lockK = null; lockMeta = null;
+  $("#lock").classList.remove("show");
+  setAudio(false);
+}
+function paintLockMeta() {
+  const d = lockMeta; if (!d) return;
+  $("#lkType").textContent = LABEL[d.type] || d.type;
+  $("#lkType").className = "badge " + badgeClass(d.type);
+  $("#lkTitle").textContent = d.name || d.vendor || "";
+  $("#lkId").textContent = d.id;
+}
+function onLockFrame(m) {
+  lastEma = m.ema; lastAge = m.age_ms;
+  const lost = m.age_ms > 5000;
+  $("#lkRssi").textContent = lost ? "--" : m.rssi;
+  $("#lkRssi").style.color = lost ? "var(--dim)" : rssiColor(m.ema);
+  $("#lkEma").textContent = m.ema.toFixed(1);
+  $("#lkGauge").style.width = (lost ? 0 : pct(m.ema)) + "%";
+  $("#lkGauge").style.background = rssiColor(m.ema);
+  $("#lkLost").textContent = lost ? `Signal lost (${Math.round(m.age_ms/1000)}s)` : "";
+  hist.push(lost ? null : m.ema); if (hist.length > 120) hist.shift();
+  drawSpark();
+}
+function drawSpark() {
+  const cv = $("#spark"), g = cv.getContext("2d"), W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  g.strokeStyle = "#252e3b"; g.lineWidth = 1;
+  for (const db of [-90, -75, -60, -45]) { const y = H - pct(db) / 100 * H; g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  g.strokeStyle = "#38d6e0"; g.lineWidth = 3; g.beginPath();
+  let pen = false;
+  hist.forEach((v, i) => {
+    if (v === null) { pen = false; return; }
+    const x = i / 119 * W, y = H - pct(v) / 100 * H;
+    pen ? g.lineTo(x, y) : g.moveTo(x, y); pen = true;
+  });
+  g.stroke();
+}
+// Click rate: ~1.2 s apart at -100 dBm down to ~40 ms at -35 dBm.
+function clickInterval() {
+  const p = pct(lastEma) / 100;
+  return Math.round(1200 * Math.pow(40 / 1200, p));
+}
+function click() {
+  if (!audioOn || !audioCtx) return;
+  if (lastAge <= 5000) {
+    const t = audioCtx.currentTime, o = audioCtx.createOscillator(), gn = audioCtx.createGain();
+    o.type = "square"; o.frequency.value = 1800;
+    gn.gain.setValueAtTime(0.25, t); gn.gain.exponentialRampToValueAtTime(0.001, t + 0.012);
+    o.connect(gn).connect(audioCtx.destination); o.start(t); o.stop(t + 0.015);
+    if (navigator.vibrate && pct(lastEma) > 70) navigator.vibrate(8);
+  }
+  clickTimer = setTimeout(click, lastAge > 5000 ? 500 : clickInterval());
+}
+function setAudio(on) {
+  audioOn = on;
+  $("#lkAudio").textContent = `🔊 Geiger audio: ${on ? "on" : "off"}`;
+  clearTimeout(clickTimer);
+  if (on) {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume(); click();
+  }
+}
+$("#lkAudio").addEventListener("click", () => setAudio(!audioOn));
+$("#lkClose").addEventListener("click", closeLock);
+
+connect();
+})();
+</script>
+</body>
+</html>

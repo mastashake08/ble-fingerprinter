@@ -1,0 +1,58 @@
+#pragma once
+// ---------------------------------------------------------------------------
+// config.h — every tunable for the XIAO ESP32-S3 BLE fingerprinter lives here.
+// ---------------------------------------------------------------------------
+#include <stdint.h>
+
+// ----- SoftAP / dashboard ---------------------------------------------------
+#define AP_SSID               "XIAO-RF-NODE"
+#define AP_PASSWORD           ""            // "" = open network (easiest captive-portal flow).
+                                            // Set >= 8 chars to require WPA2.
+#define AP_CHANNEL            6
+#define AP_MAX_CLIENTS        2
+#define AP_IP_OCTETS          192, 168, 4, 1
+#define DNS_PORT              53
+
+// ----- BLE passive scan ------------------------------------------------------
+// interval/window are in milliseconds. The 20 ms gap per interval is radio
+// time handed back to Wi-Fi coexistence for the SoftAP.
+#define SCAN_INTERVAL_MS      100
+#define SCAN_WINDOW_MS        80
+
+// ----- Event pipeline ---------------------------------------------------------
+#define DETECTION_QUEUE_LEN   128           // DetectionEvents buffered between NimBLE task and aggregator
+
+// ----- Registry / persistence -------------------------------------------------
+#define MAX_TRACKED_DEVICES   768           // registry slots, allocated in PSRAM
+#define MAX_IGNORED_DEVICES   64            // persisted to NVS
+#define BUCKET_DURATION_MS    300000UL      // 5-minute buckets
+#define BUCKET_WINDOW         6             // sliding window = 6 buckets (30 min)
+#define FOLLOW_MIN_BUCKETS    3             // distinct buckets required to raise FOLLOWING_ALERT
+#define FOLLOW_MIN_SPAN_MS    (15UL * 60UL * 1000UL)
+#define FOLLOW_RSSI_SPREAD_DB 12            // (max_rssi - min_rssi) > this => moving with user
+#define DEVICE_EXPIRE_MS      (BUCKET_DURATION_MS * BUCKET_WINDOW)  // drop after 30 min unseen
+#define ACTIVE_DEVICE_MS      60000UL       // "currently visible" = seen in the last 60 s
+
+// ----- WebSocket broadcaster ------------------------------------------------
+#define WS_FRAME_PERIOD_MS    1000          // full state frame cadence
+#define WS_LOCK_PERIOD_MS     250           // Geiger-lock mini-frame cadence (only while locked)
+#define WS_MAX_DEVICES_FRAME  60            // rows in "devices" (alerts/trackers sorted first)
+#define JSON_OUT_BUF_SIZE     (24 * 1024)   // PSRAM serialization buffer
+
+// ----- Status LED (XIAO user LED, active LOW) -------------------------------
+#define LED_PIN               21
+
+// ----- Optional MicroSD CSV logging (XIAO ESP32-S3 Sense expansion board) ----
+// Enable with -DENABLE_SD_LOGGING in platformio.ini. CS shares GPIO21 with the
+// user LED, so the LED is disabled when logging is enabled.
+#define SD_CS_PIN             21
+#define SD_SCK_PIN            7
+#define SD_MISO_PIN           8
+#define SD_MOSI_PIN           9
+#define SD_LOG_PATH           "/ble_alerts.csv"
+
+// ----- Task layout ------------------------------------------------------------
+#define CORE_BLE              0             // NimBLE host + aggregator
+#define CORE_NET              1             // WebSocket broadcaster, AsyncTCP, DNS
+#define AGGREGATOR_STACK      6144
+#define BROADCAST_STACK       8192
