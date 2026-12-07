@@ -15,7 +15,7 @@ This firmware turns a **Seeed Studio XIAO ESP32-S3** (including the XIAO ESP32-S
 - **Radio Coexistence:** Uses both BLE passive scanning (Core 0) and a lightweight SoftAP + Async WebSocket server (Core 1) for live mobile visualization without external displays.
 - **Onboard Pinout Reference:**
   - User LED (Active LOW): `GPIO21`
-  - Sense Board MicroSD SPI (if logging CSV): `CS = GPIO21` (note conflict with User LED on Sense variant; guard SD logging behind `#ifdef ENABLE_SD_LOGGING`), `SCK = GPIO7`, `MISO = GPIO8`, `MOSI = GPIO9`.
+  - Sense Board MicroSD SPI (if logging CSV): `CS = GPIO21` (note conflict with User LED on Sense variant; guard SD logging behind `#ifdef ENABLE_SD_LOGGING` — enabled by default; the card is auto-detected at boot and the LED is used only when no card is present), `SCK = GPIO7`, `MISO = GPIO8`, `MOSI = GPIO9`.
 
 ---
 

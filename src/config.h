@@ -12,6 +12,15 @@
 #define AP_MAX_CLIENTS        2
 #define AP_IP_OCTETS          192, 168, 4, 1
 #define DNS_PORT              53
+#define AP_HIDDEN_DEFAULT     false         // initial "Hide Wi-Fi" setting (dashboard toggle, saved to NVS)
+
+// ----- Eco mode (dashboard toggle, saved to NVS) ------------------------------
+#define ECO_AP_IDLE_MS        (3UL * 60UL * 1000UL)  // AP off after 3 min with no client
+#define ECO_SCAN_INTERVAL_MS  300           // 10% BLE duty; trackers beacon every ~1-2 s
+#define ECO_SCAN_WINDOW_MS    30
+#define ECO_CPU_MHZ           80            // lowest clock that supports Wi-Fi + BLE
+#define ECO_WIFI_TX_POWER     WIFI_POWER_8_5dBm
+#define BOOT_BUTTON_PIN       0             // XIAO BOOT button (active LOW): wakes the AP
 
 // ----- BLE passive scan ------------------------------------------------------
 // interval/window are in milliseconds. The 20 ms gap per interval is radio
@@ -52,13 +61,14 @@
 #define BATTERY_MIN_PRESENT_MV 2800        // below this: no divider/battery detected
 
 // ----- Optional MicroSD CSV logging (XIAO ESP32-S3 Sense expansion board) ----
-// Enable with -DENABLE_SD_LOGGING in platformio.ini. CS shares GPIO21 with the
-// user LED, so the LED is disabled when logging is enabled.
+// Compiled in with -DENABLE_SD_LOGGING (default). The card is detected at boot;
+// CS shares GPIO21 with the user LED, so the LED is off only when a card is in.
 #define SD_CS_PIN             21
 #define SD_SCK_PIN            7
 #define SD_MISO_PIN           8
 #define SD_MOSI_PIN           9
-#define SD_LOG_PATH           "/ble_alerts.csv"
+#define SD_LOG_DIR            "/ble-fingerprinter"
+#define SD_SNAPSHOT_MS        60000UL       // device snapshot cadence
 
 // ----- Task layout ------------------------------------------------------------
 #define CORE_BLE              0             // NimBLE host + aggregator

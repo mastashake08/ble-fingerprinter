@@ -49,8 +49,19 @@ All thresholds (scan timing, bucket size, alert rules, AP credentials) are in
 `src/config.h`. Flock OUIs and service UUIDs are empty placeholders in
 `src/fingerprinter.cpp`; fill them in from verified captures.
 
-Optional MicroSD alert logging (Sense board): add `-DENABLE_SD_LOGGING` to
-`build_flags`. This disables the user LED, which shares GPIO21 with SD CS.
+## SD card logging
+
+On the XIAO ESP32-S3 Sense, insert a FAT32 microSD card before powering on.
+If a card is detected at boot, each boot starts a new session in
+`/ble-fingerprinter/`:
+
+- `sNNNN_devices.csv`: every device seen, written once a minute (ID, type,
+  vendor, name, RSSI, buckets, duration, sightings, following/ignored flags)
+- `sNNNN_alerts.csv`: one row each time a FOLLOWING alert is raised
+
+Timestamps are uptime plus Unix time, which the dashboard sets from your phone
+when it connects. While a card is in, the status LED is off (it shares GPIO21
+with the card). Without a card the LED works as usual.
 
 ## Guardrail
 

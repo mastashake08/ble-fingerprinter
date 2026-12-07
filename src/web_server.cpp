@@ -7,6 +7,8 @@
 #include "fingerprinter.h"
 #include "ble_scanner.h"
 #include "battery.h"
+#include "power.h"
+#include "sd_logger.h"
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
@@ -38,7 +40,7 @@ static volatile uint16_t s_alertCount = 0;
 // ---------------------------------------------------------------------------
 // WS command queue: parsed in the AsyncTCP task, applied in the broadcaster task.
 // ---------------------------------------------------------------------------
-enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED };
+enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED, CMD_ECO, CMD_HIDDEN };
 struct WsCommand { CmdType type; bool on; uint64_t key; };
 static QueueHandle_t s_cmdQueue = nullptr;
 
@@ -46,6 +48,11 @@ static void handleWsText(const char* data, size_t len) {
   JsonDocument doc;   // tiny, short-lived
   if (deserializeJson(doc, data, len)) return;
   const char* cmd = doc["cmd"] | "";
+  if (!strcmp(cmd, "time")) {                       // phone wall clock for SD timestamps
+    uint32_t ts = doc["ts"] | 0;
+    if (ts > 1700000000UL) SdLogger::setWallClock(ts);
+    return;
+  }
   WsCommand c{};
   c.key = Persistence::hexToKey(doc["k"] | "");
   c.on  = doc["on"] | false;
@@ -53,6 +60,8 @@ static void handleWsText(const char* data, size_t len) {
   else if (!strcmp(cmd, "lock"))          c.type = CMD_LOCK;
   else if (!strcmp(cmd, "moving"))        c.type = CMD_MOVING;
   else if (!strcmp(cmd, "clear_ignored")) c.type = CMD_CLEAR_IGNORED;
+  else if (!strcmp(cmd, "eco"))           c.type = CMD_ECO;
+  else if (!strcmp(cmd, "hidden"))        c.type = CMD_HIDDEN;
   else return;
   xQueueSend(s_cmdQueue, &c, 0);
 }
@@ -169,6 +178,8 @@ void processCommands() {
       case CMD_LOCK:          Persistence::setLockKey(c.key);       break;
       case CMD_MOVING:        Persistence::setMovingMode(c.on);     break;
       case CMD_CLEAR_IGNORED: Persistence::clearIgnored();          break;
+      case CMD_ECO:           Power::requestEco(c.on);              break;
+      case CMD_HIDDEN:        Power::requestHidden(c.on);           break;
     }
   }
 }
@@ -189,6 +200,14 @@ void broadcastState() {
     doc["bucket_ms"]     = BUCKET_DURATION_MS;
     doc["moving"]        = Persistence::movingMode();
     doc["ignored"]       = Persistence::ignoredCount();
+    doc["eco"]           = Power::eco();
+    if (SdLogger::active()) {
+      JsonObject sd = doc["sd"].to<JsonObject>();
+      sd["sess"] = SdLogger::session();
+      sd["rows"] = SdLogger::rowsWritten();
+    }
+    doc["hidden"]        = Power::hidden();
+    if (uint32_t s = Power::apIdleRemainingS()) doc["ap_idle_s"] = s;
     if (Battery::present()) {
       JsonObject b = doc["batt"].to<JsonObject>();
       b["mv"]  = Battery::millivolts();

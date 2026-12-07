@@ -5,29 +5,24 @@
 //   Core 0: NimBLE host task (passive scan callback -> DetectionEvent queue)
 //           aggregator task  (queue -> PSRAM registry, 1 Hz bucket/alert tick)
 //   Core 1: broadcaster task (WS commands, 1 Hz state frame, 4 Hz lock frame)
-//           AsyncTCP task, Arduino loop() (captive DNS, LED, optional SD log)
+//           AsyncTCP task, Arduino loop() (captive DNS, power, LED / SD log)
 //
 // RX-only: this firmware never connects to, advertises as, or transmits to
 // any BLE device. The only transmitter in use is the Wi-Fi SoftAP.
 // ---------------------------------------------------------------------------
 #include <Arduino.h>
-#include <WiFi.h>
-#include <DNSServer.h>
 #include "config.h"
 #include "fingerprinter.h"
 #include "ble_scanner.h"
 #include "persistence.h"
 #include "web_server.h"
 #include "battery.h"
+#include "power.h"
+#include "sd_logger.h"
 
-#ifdef ENABLE_SD_LOGGING
-  #include <SPI.h>
-  #include <SD.h>
-  static bool s_sdReady = false;
-#endif
+static bool s_ledEnabled = true;   // false when GPIO21 is the SD card CS
 
 static QueueHandle_t s_eventQueue = nullptr;
-static DNSServer     s_dns;
 
 // ---------------------------------------------------------------------------
 // Core 0: drain DetectionEvents into the registry.
@@ -77,57 +72,15 @@ static void broadcasterTask(void*) {
 }
 
 // ---------------------------------------------------------------------------
-static void startSoftAp() {
-  IPAddress ip(AP_IP_OCTETS);
-  WiFi.mode(WIFI_AP);
-  WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0));
-  const char* pass = strlen(AP_PASSWORD) >= 8 ? AP_PASSWORD : nullptr;
-  WiFi.softAP(AP_SSID, pass, AP_CHANNEL, 0, AP_MAX_CLIENTS);
-  s_dns.setErrorReplyCode(DNSReplyCode::NoError);
-  s_dns.start(DNS_PORT, "*", ip);   // captive portal: every hostname -> 192.168.4.1
-  Serial.printf("[ap] SSID '%s' at %s (%s)\n", AP_SSID, ip.toString().c_str(),
-                pass ? "WPA2" : "open");
-}
-
-#ifdef ENABLE_SD_LOGGING
-static void sdBegin() {
-  SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-  s_sdReady = SD.begin(SD_CS_PIN);
-  if (s_sdReady && !SD.exists(SD_LOG_PATH)) {
-    File f = SD.open(SD_LOG_PATH, FILE_WRITE);
-    if (f) { f.println("uptime_ms,id,type,vendor,rssi,min_rssi,max_rssi,buckets,duration_m,sightings"); f.close(); }
-  }
-  Serial.printf("[sd] %s\n", s_sdReady ? "logging to " SD_LOG_PATH : "init failed");
-}
-
-static void sdLogAlerts() {
-  if (!s_sdReady) return;
-  TrackedDevice d;
-  while (Persistence::popNewAlert(d)) {      // copies out; SD I/O happens unlocked
-    char id[20];
-    Persistence::displayId(d, id);
-    DetectionEvent ev{};
-    memcpy(ev.mac, d.mac, 6); ev.type = d.type; ev.flags = d.flags; ev.company_id = d.company_id;
-    File f = SD.open(SD_LOG_PATH, FILE_APPEND);
-    if (!f) return;
-    f.printf("%lu,%s,%s,%s,%d,%d,%d,%u,%lu,%lu\n", (unsigned long)millis(), id,
-             Fingerprinter::typeName(d.type), Fingerprinter::vendorFor(ev), d.last_rssi,
-             d.min_rssi, d.max_rssi, __builtin_popcount(d.bucket_flags),
-             (unsigned long)((d.last_seen_ms - d.first_seen_ms) / 60000),
-             (unsigned long)d.sighting_count);
-    f.close();
-  }
-}
-#else
 // Status LED (active LOW): slow heartbeat normally, fast blink while any
-// FOLLOWING_ALERT is active.
+// FOLLOWING_ALERT is active. Disabled when an SD card owns GPIO21.
 static void updateLed() {
+  if (!s_ledEnabled) return;
   uint32_t now = millis();
   bool on = WebUi::alertCount() ? ((now / 125) % 2 == 0)
                                 : ((now % 2000) < 40);
   digitalWrite(LED_PIN, on ? LOW : HIGH);
 }
-#endif
 
 // ---------------------------------------------------------------------------
 void setup() {
@@ -139,12 +92,11 @@ void setup() {
   Serial.printf("[boot] PSRAM %s, %u bytes free\n", psramFound() ? "found" : "MISSING",
                 (unsigned)ESP.getFreePsram());
 
-#ifdef ENABLE_SD_LOGGING
-  sdBegin();
-#else
-  pinMode(LED_PIN, OUTPUT);
-  digitalWrite(LED_PIN, HIGH);   // off
-#endif
+  s_ledEnabled = !SdLogger::begin();   // card present -> GPIO21 is SD CS, not the LED
+  if (s_ledEnabled) {
+    pinMode(LED_PIN, OUTPUT);
+    digitalWrite(LED_PIN, HIGH);   // off
+  }
 
   Battery::begin();
   Fingerprinter::begin();
@@ -154,7 +106,7 @@ void setup() {
 
   s_eventQueue = xQueueCreate(DETECTION_QUEUE_LEN, sizeof(DetectionEvent));
 
-  startSoftAp();
+  Power::begin();   // NVS settings, CPU profile, SoftAP + captive DNS (before the web server)
   WebUi::begin();
 
   xTaskCreatePinnedToCore(aggregatorTask,  "aggregator",  AGGREGATOR_STACK, nullptr, 3, nullptr, CORE_BLE);
@@ -164,25 +116,42 @@ void setup() {
   else Serial.printf("[ble] passive scan %u/%u ms\n", SCAN_WINDOW_MS, SCAN_INTERVAL_MS);
 }
 
+// Serial console (non-blocking): "eco on|off", "hidden on|off". Handy for
+// bench testing without joining the AP.
+static void serialCommands() {
+  static char buf[24];
+  static uint8_t n = 0;
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c != '\n' && c != '\r') { if (n < sizeof(buf) - 1) buf[n++] = c; continue; }
+    if (!n) continue;
+    buf[n] = 0; n = 0;
+    bool on = strstr(buf, " on") != nullptr;
+    if      (!strncmp(buf, "eco", 3))    Power::requestEco(on);
+    else if (!strncmp(buf, "hidden", 6)) Power::requestHidden(on);
+    else Serial.println("[cmd] eco on|off, hidden on|off");
+  }
+}
+
 void loop() {
-  s_dns.processNextRequest();
+  serialCommands();
+  Power::processDns();
+  Power::update(WebUi::clientCount(), WebUi::alertCount());
   Battery::update();
-#ifdef ENABLE_SD_LOGGING
-  sdLogAlerts();
-#else
+  SdLogger::update();
   updateLed();
-#endif
 
   static uint32_t lastLog = 0;
   if (millis() - lastLog >= 10000) {
     lastLog = millis();
-    Serial.printf("[stat] adv=%lu drop=%lu perr=%lu alerts=%u ws=%u heap=%u psram=%u batt=%umV\n",
+    Serial.printf("[stat] adv=%lu drop=%lu perr=%lu alerts=%u ws=%u heap=%u psram=%u batt=%umV eco=%d ap=%d sd=%lu\n",
                   (unsigned long)BleScanner::advertisementsSeen(),
                   (unsigned long)BleScanner::eventsDropped(),
                   (unsigned long)BleScanner::parseErrors(),
                   WebUi::alertCount(), WebUi::clientCount(),
                   (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(),
-                  (unsigned)Battery::millivolts());
+                  (unsigned)Battery::millivolts(), Power::eco(), Power::apOn(),
+                  (unsigned long)SdLogger::rowsWritten());
   }
   vTaskDelay(pdMS_TO_TICKS(5));   // yield; loop() is not a callback/handler
 }

@@ -104,6 +104,16 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weig
     <span class="sw"><input type="checkbox" id="moving"><i></i></span>
   </label>
 
+  <label class="toggle">
+    <div><b>Eco Mode</b><small id="ecoNote">Saves battery: Wi-Fi sleeps after 3 min idle (press BOOT or any alert wakes it), slower scanning, 80 MHz CPU</small></div>
+    <span class="sw"><input type="checkbox" id="eco"><i></i></span>
+  </label>
+
+  <label class="toggle">
+    <div><b>Hide Wi-Fi network</b><small>Stops broadcasting the network name. Join manually: Wi-Fi → Other… → “BLE-Fingerprinter”. Changing this restarts Wi-Fi.</small></div>
+    <span class="sw"><input type="checkbox" id="hidden"><i></i></span>
+  </label>
+
   <section>
     <h2>Following alerts</h2>
     <div id="alerts"><div class="empty">No persistent devices following you.</div></div>
@@ -157,14 +167,24 @@ const LABEL = {
 const badgeClass = (t) => TRACKERS.has(t) ? "b-tracker" : t === "META_SMART_GLASSES" ? "b-meta"
   : SURV.has(t) ? "b-surv" : t.startsWith("APPLE") ? "b-apple" : "";
 
-let movingPending = null, movingPendingAt = 0;
+// Server-backed switches: ignore stale state frames until the firmware echoes
+// the user's choice (or 3 s pass), so switches don't flip back under a tap.
+const TOGGLES = { moving: "moving", eco: "eco", hidden: "hidden" };   // element id -> state field / cmd
+const pending = {};
+function syncToggle(id, serverVal) {
+  const p = pending[id];
+  if (p && (serverVal === p.val || Date.now() - p.at > 3000)) delete pending[id];
+  if (!pending[id]) $("#" + id).checked = serverVal;
+}
 let ws, state = null, filter = "all", lockK = null, lockMeta = null;
 let retry = 500;
 
 // ---------------------------------------------------------------- WebSocket
 function connect() {
   ws = new WebSocket(`ws://${location.host || "192.168.4.1"}/ws`);
-  ws.onopen = () => { $("#conn").classList.add("ok"); retry = 500; if (lockK) send({cmd:"lock", k:lockK}); };
+  ws.onopen = () => { $("#conn").classList.add("ok"); retry = 500;
+    send({cmd:"time", ts: Math.floor(Date.now() / 1000)});   // wall clock for SD log timestamps
+    if (lockK) send({cmd:"lock", k:lockK}); };
   ws.onclose = () => { $("#conn").classList.remove("ok"); $("#hdr").textContent = "reconnecting…";
                        setTimeout(connect, retry); retry = Math.min(retry * 2, 5000); };
   ws.onerror = () => ws.close();
@@ -242,9 +262,11 @@ function render() {
                  ["Meta", c.meta_glasses], ["Axon", c.axon], ["Flock", c.flock], ["Nearby", c.total]];
   $("#chips").innerHTML = chips.map(([n, v], i) =>
     `<div class="chip ${v && i < 7 ? "hot" : ""}"><b>${v}</b><span>${n}</span></div>`).join("");
-  // Ignore stale frames until the firmware echoes the user's choice (or 3 s pass).
-  if (movingPending !== null && (!!s.moving === movingPending || Date.now() - movingPendingAt > 3000)) movingPending = null;
-  if (movingPending === null) $("#moving").checked = !!s.moving;
+  for (const id in TOGGLES) syncToggle(id, !!s[TOGGLES[id]]);
+  $("#ecoNote").textContent = s.eco
+    ? (s.ap_idle_s ? `On · Wi-Fi sleeps in ${Math.floor(s.ap_idle_s/60)}:${String(s.ap_idle_s%60).padStart(2,"0")} if you disconnect (BOOT button or any alert wakes it)`
+                   : "On · Wi-Fi stays awake while you're connected; BOOT button or any alert wakes it")
+    : "Saves battery: Wi-Fi sleeps after 3 min idle (press BOOT or any alert wakes it), slower scanning, 80 MHz CPU";
   const bt = $("#batt");
   if (s.batt) {
     bt.textContent = `🔋 ${s.batt.pct}% · ${(s.batt.mv / 1000).toFixed(2)}V`;
@@ -263,7 +285,7 @@ function render() {
   $("#devcount").textContent = `· ${s.devices_total} visible`;
 
   const st = s.stats || {};
-  $("#stats").textContent = `adv ${st.adv} · dropped ${st.drop} · tracked ${c.tracked} · ignored ${s.ignored}` +
+  $("#stats").textContent = (s.sd ? `💾 SD session ${s.sd.sess} · ${s.sd.rows} rows · ` : "💾 no SD · ") + `adv ${st.adv} · dropped ${st.drop} · tracked ${c.tracked} · ignored ${s.ignored}` +
     ` · heap ${Math.round(st.heap/1024)}k · psram ${Math.round(st.psram/1024)}k`;
 
   if (lockK) { const d = byK.get(lockK); if (d) lockMeta = d; paintLockMeta(); }
@@ -282,9 +304,12 @@ $("#tabs").addEventListener("click", (e) => {
   [...$("#tabs").children].forEach(x => x.classList.toggle("on", x === b));
   if (state) render();
 });
-$("#moving").addEventListener("change", (e) => {
-  movingPending = e.target.checked; movingPendingAt = Date.now();
-  send({cmd:"moving", on: movingPending});
+for (const id in TOGGLES) $("#" + id).addEventListener("change", (e) => {
+  const val = e.target.checked;
+  if (id === "hidden" && !confirm(val ? "Hide the Wi-Fi network? Wi-Fi restarts; rejoin via Wi-Fi → Other… → BLE-Fingerprinter."
+                                      : "Make the Wi-Fi network visible again? Wi-Fi restarts briefly.")) { e.target.checked = !val; return; }
+  pending[id] = { val, at: Date.now() };
+  send({cmd: TOGGLES[id], on: val});
 });
 $("#clearIgn").addEventListener("click", () => { if (confirm("Clear the whole ignore list?")) send({cmd:"clear_ignored"}); });
 

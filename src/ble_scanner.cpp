@@ -65,6 +65,13 @@ bool begin(QueueHandle_t eventQueue) {
   return scan->start(0 /*forever*/, false, true);
 }
 
+void setDuty(uint16_t intervalMs, uint16_t windowMs) {
+  NimBLEScan* scan = NimBLEDevice::getScan();
+  scan->setInterval(intervalMs);
+  scan->setWindow(windowMs);
+  scan->start(0, true, true);   // restart so the controller picks up the new timing
+}
+
 uint32_t advertisementsSeen() { return s_seen; }
 uint32_t eventsDropped()      { return s_dropped; }
 uint32_t parseErrors()        { return s_parseErr; }
