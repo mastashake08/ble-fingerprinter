@@ -6,6 +6,7 @@
 #include "persistence.h"
 #include "fingerprinter.h"
 #include "ble_scanner.h"
+#include "battery.h"
 #include <ESPAsyncWebServer.h>
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
@@ -188,6 +189,11 @@ void broadcastState() {
     doc["bucket_ms"]     = BUCKET_DURATION_MS;
     doc["moving"]        = Persistence::movingMode();
     doc["ignored"]       = Persistence::ignoredCount();
+    if (Battery::present()) {
+      JsonObject b = doc["batt"].to<JsonObject>();
+      b["mv"]  = Battery::millivolts();
+      b["pct"] = Battery::percent();
+    }
 
     TypeCounts tc = Persistence::counts(now);
     JsonObject counts = doc["counts"].to<JsonObject>();

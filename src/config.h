@@ -42,6 +42,15 @@
 // ----- Status LED (XIAO user LED, active LOW) -------------------------------
 #define LED_PIN               21
 
+// ----- Battery sense -----------------------------------------------------------
+// The XIAO ESP32-S3 has no on-board battery monitor: wire a 1:2 divider
+// (2 x 200k, BAT+ -> pin -> GND) to this ADC pin. GPIO1 = D0/A0.
+// Set to -1 to disable.
+#define BATTERY_ADC_PIN        1
+#define BATTERY_DIVIDER_RATIO  2.0f
+#define BATTERY_SAMPLE_MS      5000UL
+#define BATTERY_MIN_PRESENT_MV 2800        // below this: no divider/battery detected
+
 // ----- Optional MicroSD CSV logging (XIAO ESP32-S3 Sense expansion board) ----
 // Enable with -DENABLE_SD_LOGGING in platformio.ini. CS shares GPIO21 with the
 // user LED, so the LED is disabled when logging is enabled.

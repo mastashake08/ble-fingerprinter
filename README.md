@@ -1,4 +1,4 @@
-# XIAO ESP32-S3 BLE OUI & Payload Fingerprinter
+# BLE Fingerprinter
 
 Passive, receive-only BLE situational-awareness / anti-stalking node for the
 Seeed Studio XIAO ESP32-S3 (and S3 Sense). It classifies nearby BLE devices
@@ -29,11 +29,19 @@ time, so there is no separate filesystem upload.
 3. Turn on **Moving Mode** while walking or driving, so that anything that
    keeps reappearing is flagged even if its RSSI stays steady (for example, a
    tag in your bag).
-4. On any row, **Lock** opens a live RSSI gauge with Geiger clicks for
-   foxhunting, and **Ignore** whitelists your own devices (saved to NVS).
+4. On any row, **Geiger** opens a live RSSI gauge and starts Geiger clicks
+   for foxhunting (clicks speed up as you get closer), and **Ignore** whitelists your own devices (saved to NVS).
 
 The status LED does a slow heartbeat normally and blinks fast while any
 FOLLOWING alert is active.
+
+## Battery level
+
+The XIAO ESP32-S3 has no on-board battery monitor. To show battery level on the
+dashboard, wire a 1:2 divider (two 200 kΩ resistors) from **BAT+** to **GND**
+with the midpoint on **D0 / A0 (GPIO1)**. Without it, the header shows "USB".
+The pin and ratio are `BATTERY_ADC_PIN` / `BATTERY_DIVIDER_RATIO` in
+`src/config.h`.
 
 ## Tuning
 

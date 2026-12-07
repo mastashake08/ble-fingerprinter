@@ -18,6 +18,7 @@
 #include "ble_scanner.h"
 #include "persistence.h"
 #include "web_server.h"
+#include "battery.h"
 
 #ifdef ENABLE_SD_LOGGING
   #include <SPI.h>
@@ -134,7 +135,7 @@ void setup() {
   uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 1500) { /* wait briefly for USB CDC */ }
 
-  Serial.println("\n[boot] XIAO ESP32-S3 BLE fingerprinter (passive / RX-only)");
+  Serial.println("\n[boot] BLE Fingerprinter (passive / RX-only)");
   Serial.printf("[boot] PSRAM %s, %u bytes free\n", psramFound() ? "found" : "MISSING",
                 (unsigned)ESP.getFreePsram());
 
@@ -145,6 +146,7 @@ void setup() {
   digitalWrite(LED_PIN, HIGH);   // off
 #endif
 
+  Battery::begin();
   Fingerprinter::begin();
   if (!Persistence::begin()) {
     Serial.println("[boot] FATAL: registry allocation failed");
@@ -164,6 +166,7 @@ void setup() {
 
 void loop() {
   s_dns.processNextRequest();
+  Battery::update();
 #ifdef ENABLE_SD_LOGGING
   sdLogAlerts();
 #else
@@ -173,12 +176,13 @@ void loop() {
   static uint32_t lastLog = 0;
   if (millis() - lastLog >= 10000) {
     lastLog = millis();
-    Serial.printf("[stat] adv=%lu drop=%lu perr=%lu alerts=%u ws=%u heap=%u psram=%u\n",
+    Serial.printf("[stat] adv=%lu drop=%lu perr=%lu alerts=%u ws=%u heap=%u psram=%u batt=%umV\n",
                   (unsigned long)BleScanner::advertisementsSeen(),
                   (unsigned long)BleScanner::eventsDropped(),
                   (unsigned long)BleScanner::parseErrors(),
                   WebUi::alertCount(), WebUi::clientCount(),
-                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram());
+                  (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getFreePsram(),
+                  (unsigned)Battery::millivolts());
   }
   vTaskDelay(pdMS_TO_TICKS(5));   // yield; loop() is not a callback/handler
 }
