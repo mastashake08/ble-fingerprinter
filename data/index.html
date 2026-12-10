@@ -34,6 +34,16 @@ main{padding:12px 12px 0;max-width:720px;margin:0 auto}
 .toggle{display:flex;align-items:center;justify-content:space-between;background:var(--panel);
   border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
 .toggle small{display:block;color:var(--dim);font-size:12px}
+details.wifi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
+details.wifi summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+details.wifi summary::-webkit-details-marker{display:none}
+details.wifi summary small{color:var(--dim);font-size:12px}
+.field{display:block;margin-top:10px}
+.field span{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
+.field input{width:100%;font:inherit;font-size:16px;color:var(--txt);background:var(--panel2);
+  border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+.field input:focus{outline:none;border-color:var(--blue)}
+.wifi .err{color:var(--red);font-size:12px;min-height:16px;margin-top:6px}
 .sw{position:relative;width:48px;height:28px;flex:none}
 .sw input{opacity:0;width:0;height:0}
 .sw i{position:absolute;inset:0;border-radius:14px;background:var(--line);transition:.2s}
@@ -110,9 +120,21 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weig
   </label>
 
   <label class="toggle">
-    <div><b>Hide Wi-Fi network</b><small>Stops broadcasting the network name. Join manually: Wi-Fi → Other… → “BLE-Fingerprinter”. Changing this restarts Wi-Fi.</small></div>
+    <div><b>Hide Wi-Fi network</b><small>Stops broadcasting the network name. Join manually: Wi-Fi → Other… → type the network name. Changing this restarts Wi-Fi.</small></div>
     <span class="sw"><input type="checkbox" id="hidden"><i></i></span>
   </label>
+
+  <details class="wifi" id="wifiBox">
+    <summary><div><b>Wi-Fi settings</b><small id="wifiNow"> · loading…</small></div><span class="meta">edit ▾</span></summary>
+    <label class="field"><span>Network name (SSID)</span>
+      <input id="wSsid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label class="field"><span>Password: leave blank for an open network, otherwise 8–63 characters</span>
+      <input id="wPass" type="password" maxlength="63" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
+    <label class="row" style="margin-top:8px;font-size:13px;color:var(--dim)"><input type="checkbox" id="wShow"> Show password</label>
+    <div class="err" id="wErr"></div>
+    <div class="row" style="justify-content:flex-end"><button id="wSave" class="on">Save &amp; restart Wi-Fi</button></div>
+    <small class="meta">Forgot it? Hold the BOOT button for 5 s to restore “BLE-Fingerprinter” (open).</small>
+  </details>
 
   <section>
     <h2>Following alerts</h2>
@@ -263,6 +285,10 @@ function render() {
   $("#chips").innerHTML = chips.map(([n, v], i) =>
     `<div class="chip ${v && i < 7 ? "hot" : ""}"><b>${v}</b><span>${n}</span></div>`).join("");
   for (const id in TOGGLES) syncToggle(id, !!s[TOGGLES[id]]);
+  if (s.ssid !== undefined) {
+    $("#wifiNow").textContent = ` · ${s.ssid} · ${s.secured ? "🔒 WPA2" : "open"}`;
+    if (!$("#wifiBox").open) $("#wSsid").value = s.ssid;   // don't overwrite while editing
+  }
   $("#ecoNote").textContent = s.eco
     ? (s.ap_idle_s ? `On · Wi-Fi sleeps in ${Math.floor(s.ap_idle_s/60)}:${String(s.ap_idle_s%60).padStart(2,"0")} if you disconnect (BOOT button or any alert wakes it)`
                    : "On · Wi-Fi stays awake while you're connected; BOOT button or any alert wakes it")
@@ -306,10 +332,31 @@ $("#tabs").addEventListener("click", (e) => {
 });
 for (const id in TOGGLES) $("#" + id).addEventListener("change", (e) => {
   const val = e.target.checked;
-  if (id === "hidden" && !confirm(val ? "Hide the Wi-Fi network? Wi-Fi restarts; rejoin via Wi-Fi → Other… → BLE-Fingerprinter."
+  const net = (state && state.ssid) || "BLE-Fingerprinter";
+  if (id === "hidden" && !confirm(val ? `Hide the Wi-Fi network? Wi-Fi restarts; rejoin via Wi-Fi → Other… → ${net}.`
                                       : "Make the Wi-Fi network visible again? Wi-Fi restarts briefly.")) { e.target.checked = !val; return; }
   pending[id] = { val, at: Date.now() };
   send({cmd: TOGGLES[id], on: val});
+});
+$("#wifiBox").addEventListener("toggle", () => {
+  if ($("#wifiBox").open && state) { $("#wSsid").value = state.ssid || ""; $("#wPass").value = ""; $("#wErr").textContent = ""; }
+});
+$("#wShow").addEventListener("change", (e) => { $("#wPass").type = e.target.checked ? "text" : "password"; });
+$("#wSave").addEventListener("click", () => {
+  const ssid = $("#wSsid").value.trim(), pass = $("#wPass").value;
+  const err = !ssid ? "Enter a network name."
+    : new TextEncoder().encode(ssid).length > 32 ? "Network name is too long (max 32 bytes)."
+    : pass && (pass.length < 8 || pass.length > 63) ? "Password must be 8–63 characters, or blank for open."
+    : /[^\x20-\x7e]/.test(pass) ? "Password can only use plain keyboard characters (no emoji or accents)."
+    : "";
+  $("#wErr").textContent = err;
+  if (err) return;
+  const msg = `Save and restart Wi-Fi as “${ssid}” (${pass ? "password protected" : "open, no password"})?\n\n` +
+              `You'll be disconnected. Rejoin “${ssid}”${pass ? " with the new password" : ""} to get back to the dashboard.`;
+  if (!confirm(msg)) return;
+  send({cmd: "wifi", ssid, pass});
+  $("#wifiBox").open = false;
+  $("#hdr").textContent = `Wi-Fi restarting · rejoin “${ssid}”`;
 });
 $("#clearIgn").addEventListener("click", () => { if (confirm("Clear the whole ignore list?")) send({cmd:"clear_ignored"}); });
 

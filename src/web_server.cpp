@@ -53,6 +53,10 @@ static void handleWsText(const char* data, size_t len) {
     if (ts > 1700000000UL) SdLogger::setWallClock(ts);
     return;
   }
+  if (!strcmp(cmd, "wifi")) {                       // {"cmd":"wifi","ssid":"...","pass":"..."}
+    Power::requestWifi(doc["ssid"] | (const char*)nullptr, doc["pass"] | (const char*)nullptr);
+    return;                                         // validated + queued; applied in loop()
+  }
   WsCommand c{};
   c.key = Persistence::hexToKey(doc["k"] | "");
   c.on  = doc["on"] | false;
@@ -78,7 +82,7 @@ static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventTyp
     case WS_EVT_DATA: {
       auto* info = static_cast<AwsFrameInfo*>(arg);
       // Commands are tiny: only accept complete, unfragmented text frames.
-      if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT && len < 256)
+      if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT && len < 256)   // wifi cmd max ~140 B
         handleWsText(reinterpret_cast<const char*>(data), len);
       break;
     }
@@ -207,6 +211,10 @@ void broadcastState() {
       sd["rows"] = SdLogger::rowsWritten();
     }
     doc["hidden"]        = Power::hidden();
+    char ssid[33];
+    Power::ssidCopy(ssid);
+    doc["ssid"]          = ssid;      // copied (not a pointer) into the document
+    doc["secured"]       = Power::secured();   // the password itself is never sent
     if (uint32_t s = Power::apIdleRemainingS()) doc["ap_idle_s"] = s;
     if (Battery::present()) {
       JsonObject b = doc["batt"].to<JsonObject>();

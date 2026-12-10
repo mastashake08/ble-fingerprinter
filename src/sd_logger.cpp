@@ -13,6 +13,9 @@ static volatile uint32_t s_epochAtSet = 0, s_millisAtSet = 0;
 #ifdef ENABLE_SD_LOGGING
 #include <SPI.h>
 #include <SD.h>
+#include "sd_diskio.h"
+#include "ff.h"         // FatFs types for diskio.h
+#include "diskio.h"     // disk_initialize(): talk to the card without mounting
 #include <Preferences.h>
 
 static bool           s_active = false;
@@ -105,17 +108,77 @@ static void writeAlerts(uint32_t now) {
 
 namespace SdLogger {
 
+static void releaseBus() {
+  SD.end();
+  SPI.end();
+}
+
+// Mount with CS held high first, at conservative clock rates. Many cards (and
+// the Sense board's long traces) fail at 20 MHz during init; 4 MHz is the
+// Seeed reference rate, 1 MHz is the last resort.
+static bool mountCard() {
+  static const uint32_t kFreqs[] = { 4000000, 1000000 };
+  for (uint32_t hz : kFreqs) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      pinMode(SD_CS_PIN, OUTPUT);
+      digitalWrite(SD_CS_PIN, HIGH);
+      SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+      delay(10);   // boot/retry path only (never a callback): let the card power up
+      if (SD.begin(SD_CS_PIN, SPI, hz) && SD.cardType() != CARD_NONE) {
+        static const char* kTypes[] = { "none", "MMC", "SDSC", "SDHC/SDXC" };
+        uint8_t t = SD.cardType();
+        Serial.printf("[sd] mounted %s at %lu kHz\n", t <= CARD_SDHC ? kTypes[t] : "unknown",
+                      (unsigned long)(hz / 1000));
+        return true;
+      }
+      releaseBus();
+    }
+  }
+  return false;
+}
+
+// After a failed mount: does a card answer at all? If it does, the failure is
+// the filesystem (exFAT/NTFS/APFS/unformatted), not wiring or seating.
+// Returns the card size in MB, or 0 if no card responded.
+static uint64_t probeCardMb() {
+  pinMode(SD_CS_PIN, OUTPUT);
+  digitalWrite(SD_CS_PIN, HIGH);
+  SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+  uint64_t mb = 0;
+  uint8_t pdrv = sdcard_init(SD_CS_PIN, &SPI, 1000000);
+  if (pdrv != 0xFF) {
+    if (disk_initialize(pdrv) == 0 && sdcard_type(pdrv) != CARD_NONE)
+      mb = (uint64_t)sdcard_num_sectors(pdrv) * sdcard_sector_size(pdrv) / (1024ULL * 1024ULL);
+    sdcard_uninit(pdrv);
+  }
+  SPI.end();
+  return mb;
+}
+
 bool begin() {
 #ifdef ENABLE_SD_LOGGING
-  s_snap = static_cast<TrackedDevice*>(heap_caps_malloc(sizeof(TrackedDevice) * MAX_TRACKED_DEVICES,
-                                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-  if (!s_snap || !SD.begin(SD_CS_PIN, SPI, 20000000)) {
-    SD.end();
-    SPI.end();
-    Serial.println("[sd] no card — status LED enabled");
+  if (s_active) return true;
+  if (!s_snap)
+    s_snap = static_cast<TrackedDevice*>(heap_caps_malloc(sizeof(TrackedDevice) * MAX_TRACKED_DEVICES,
+                                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!s_snap) {
+    Serial.println("[sd] snapshot buffer allocation failed (PSRAM?) — SD logging off");
     return false;
   }
+  if (!mountCard()) {
+    if (uint64_t mb = probeCardMb()) {
+      Serial.printf("[sd] card found (%llu MB) but it is NOT FAT32 — likely exFAT%s. Reformat it as "
+                    "FAT32 / MS-DOS (FAT) with a Master Boot Record (this erases the card), then "
+                    "power-cycle or type 'sd'. Status LED enabled.\n",
+                    mb, mb > 32768 ? " (the factory format on cards over 32 GB)" : ", NTFS, APFS or unformatted");
+      return false;
+    }
+    Serial.println("[sd] no card found — status LED enabled. Check: Sense expansion board seated, "
+                   "card fully inserted, card formatted FAT32 (exFAT, the default on cards >32 GB, "
+                   "is not supported). Type 'sd' on the serial console to retry.");
+    return false;
+  }
+  s_failures = 0;
 
   Preferences p;
   if (p.begin("blefp", false)) {
@@ -127,8 +190,9 @@ bool begin() {
   snprintf(s_devPath,   sizeof(s_devPath),   SD_LOG_DIR "/s%04u_devices.csv", s_session);
   snprintf(s_alertPath, sizeof(s_alertPath), SD_LOG_DIR "/s%04u_alerts.csv",  s_session);
   s_active = writeHeader(s_devPath, DEV_HEADER) && writeHeader(s_alertPath, DEV_HEADER);
-  Serial.printf("[sd] %s (%llu MB card) session %u -> %s\n", s_active ? "logging" : "header write FAILED",
+  Serial.printf("[sd] %s (%llu MB card) session %u -> %s\n", s_active ? "logging" : "header write FAILED (card read-only or full?)",
                 SD.cardSize() / (1024ULL * 1024ULL), s_session, s_devPath);
+  if (!s_active) releaseBus();   // give GPIO21 back to the LED
   s_lastSnap = millis();
   return s_active;
 #else

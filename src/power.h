@@ -10,6 +10,9 @@
 //     (full duty is restored while a Geiger lock is open).
 //   * CPU runs at ECO_CPU_MHZ and Wi-Fi TX power is reduced.
 //
+// Wi-Fi name/password: set from the dashboard or serial console, saved to NVS.
+// Holding BOOT for WIFI_RESET_HOLD_MS restores the config.h defaults.
+//
 // All radio/AP changes are applied from loop() (Power::update) so they happen
 // on a single task; other tasks only post requests.
 // ---------------------------------------------------------------------------
@@ -23,9 +26,16 @@ namespace Power {
   // Thread-safe requests (applied on the next update()).
   void requestEco(bool on);
   void requestHidden(bool on);
+  // Change SoftAP credentials (saved to NVS, AP restarts). nullptr = keep that
+  // field; "" password = open network. Returns false if the value is invalid
+  // (SSID 1-32 chars; password empty or 8-63 printable ASCII).
+  bool requestWifi(const char* ssid, const char* pass);
+  void requestWifiReset();                     // back to config.h defaults (also: hold BOOT 5 s)
 
   bool eco();
   bool hidden();
+  void ssidCopy(char out[33]);                 // thread-safe copy of the current SSID
+  bool secured();                              // WPA2 password set
   bool apOn();
   uint32_t apIdleRemainingS();                 // seconds until eco AP shutdown (0 = n/a)
 }

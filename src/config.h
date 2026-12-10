@@ -5,9 +5,10 @@
 #include <stdint.h>
 
 // ----- SoftAP / dashboard ---------------------------------------------------
-#define AP_SSID               "BLE-Fingerprinter"
-#define AP_PASSWORD           ""            // "" = open network (easiest captive-portal flow).
-                                            // Set >= 8 chars to require WPA2.
+#define AP_SSID               "BLE-Fingerprinter"   // default; changeable in the dashboard (NVS)
+#define AP_PASSWORD           ""            // default; "" = open network (easiest captive-portal flow).
+                                            // >= 8 chars = WPA2. Changeable in the dashboard (NVS).
+#define WIFI_RESET_HOLD_MS    5000UL        // hold BOOT this long to restore the defaults above
 #define AP_CHANNEL            6
 #define AP_MAX_CLIENTS        2
 #define AP_IP_OCTETS          192, 168, 4, 1

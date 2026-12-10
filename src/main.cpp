@@ -118,8 +118,17 @@ void setup() {
 
 // Serial console (non-blocking): "eco on|off", "hidden on|off". Handy for
 // bench testing without joining the AP.
+static void retrySd() {
+  if (SdLogger::active()) { Serial.println("[sd] already logging"); return; }
+  if (s_ledEnabled) digitalWrite(LED_PIN, HIGH);   // LED off before GPIO21 becomes SD CS
+  if (SdLogger::begin()) { s_ledEnabled = false; return; }
+  pinMode(LED_PIN, OUTPUT);                         // still no card: GPIO21 back to the LED
+  digitalWrite(LED_PIN, HIGH);
+  s_ledEnabled = true;
+}
+
 static void serialCommands() {
-  static char buf[24];
+  static char buf[80];
   static uint8_t n = 0;
   while (Serial.available()) {
     char c = Serial.read();
@@ -129,7 +138,11 @@ static void serialCommands() {
     bool on = strstr(buf, " on") != nullptr;
     if      (!strncmp(buf, "eco", 3))    Power::requestEco(on);
     else if (!strncmp(buf, "hidden", 6)) Power::requestHidden(on);
-    else Serial.println("[cmd] eco on|off, hidden on|off");
+    else if (!strcmp(buf, "sd"))         retrySd();
+    else if (!strncmp(buf, "ssid ", 5))  Power::requestWifi(buf + 5, nullptr);
+    else if (!strncmp(buf, "pass", 4))   Power::requestWifi(nullptr, buf[4] == ' ' ? buf + 5 : "");
+    else if (!strcmp(buf, "wifi reset")) Power::requestWifiReset();
+    else Serial.println("[cmd] eco on|off, hidden on|off, sd, ssid <name>, pass [<password>], wifi reset");
   }
 }
 

@@ -15,6 +15,13 @@ static DNSServer s_dns;
 static bool s_eco = false, s_hidden = false, s_apOn = false;
 static volatile int8_t s_reqEco = -1, s_reqHidden = -1;   // -1 = no pending request
 
+static char s_ssid[33] = AP_SSID, s_pass[64] = AP_PASSWORD;
+static portMUX_TYPE s_wifiMux = portMUX_INITIALIZER_UNLOCKED;   // guards the pending fields below
+static bool s_reqWifi = false;
+static char s_reqSsid[33], s_reqPass[64];
+static uint32_t s_btnDownMs = 0;
+static bool     s_btnHoldFired = false;
+
 static uint32_t s_lastClientMs = 0;      // last time a client was connected (or AP woke)
 static bool     s_fullScan = true;       // current BLE duty: true = normal, false = eco
 static bool     s_btnPrev = true;
@@ -26,6 +33,8 @@ static void saveSettings() {
   if (p.begin("blefp", false)) {
     p.putBool("eco", s_eco);
     p.putBool("hidden", s_hidden);
+    p.putString("ssid", s_ssid);
+    p.putString("pass", s_pass);
     p.end();
   }
 }
@@ -35,22 +44,25 @@ static void loadSettings() {
   if (p.begin("blefp", true)) {
     s_eco    = p.getBool("eco", false);
     s_hidden = p.getBool("hidden", AP_HIDDEN_DEFAULT);
+    if (p.isKey("ssid")) p.getString("ssid", s_ssid, sizeof(s_ssid));
+    if (p.isKey("pass")) p.getString("pass", s_pass, sizeof(s_pass));
     p.end();
   }
+  if (!s_ssid[0]) strlcpy(s_ssid, AP_SSID, sizeof(s_ssid));
 }
 
 static void apStart() {
   IPAddress ip(AP_IP_OCTETS);
   WiFi.mode(WIFI_AP);
   WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0));
-  const char* pass = strlen(AP_PASSWORD) >= 8 ? AP_PASSWORD : nullptr;
-  WiFi.softAP(AP_SSID, pass, AP_CHANNEL, s_hidden ? 1 : 0, AP_MAX_CLIENTS);
+  const char* pass = strlen(s_pass) >= 8 ? s_pass : nullptr;
+  WiFi.softAP(s_ssid, pass, AP_CHANNEL, s_hidden ? 1 : 0, AP_MAX_CLIENTS);
   WiFi.setTxPower(s_eco ? ECO_WIFI_TX_POWER : WIFI_POWER_19_5dBm);
   s_dns.setErrorReplyCode(DNSReplyCode::NoError);
   s_dns.start(DNS_PORT, "*", ip);   // captive portal: every hostname -> 192.168.4.1
   s_apOn = true;
   s_lastClientMs = millis();
-  Serial.printf("[ap] '%s'%s at %s (%s)\n", AP_SSID, s_hidden ? " [hidden]" : "",
+  Serial.printf("[ap] '%s'%s at %s (%s)\n", s_ssid, s_hidden ? " [hidden]" : "",
                 ip.toString().c_str(), pass ? "WPA2" : "open");
 }
 
@@ -83,7 +95,37 @@ static bool buttonPressed(uint32_t now) {
   if (level == s_btnPrev || now - s_btnChangeMs < 50) return false;
   s_btnPrev = level;
   s_btnChangeMs = now;
+  if (level == LOW) { s_btnDownMs = now; s_btnHoldFired = false; }
   return level == LOW;
+}
+
+static bool validSsid(const char* s) {
+  size_t n = strlen(s);
+  return n >= 1 && n <= 32;
+}
+
+static bool validPass(const char* s) {
+  size_t n = strlen(s);
+  if (n != 0 && (n < 8 || n > 63)) return false;
+  for (; *s; ++s) if (*s < 0x20 || *s > 0x7e) return false;
+  return true;
+}
+
+static void applyWifiRequest() {
+  char ssid[33], pass[64];
+  portENTER_CRITICAL(&s_wifiMux);
+  bool pending = s_reqWifi;
+  s_reqWifi = false;
+  if (pending) { memcpy(ssid, s_reqSsid, sizeof(ssid)); memcpy(pass, s_reqPass, sizeof(pass)); }
+  portEXIT_CRITICAL(&s_wifiMux);
+  if (!pending || (!strcmp(ssid, s_ssid) && !strcmp(pass, s_pass))) return;
+  portENTER_CRITICAL(&s_wifiMux);   // other tasks read s_ssid/s_pass via ssidCopy()/secured()
+  strlcpy(s_ssid, ssid, sizeof(s_ssid));
+  strlcpy(s_pass, pass, sizeof(s_pass));
+  portEXIT_CRITICAL(&s_wifiMux);
+  saveSettings();
+  Serial.printf("[ap] settings saved: '%s' (%s)\n", s_ssid, s_pass[0] ? "WPA2" : "open");
+  if (s_apOn) { apStop("restart for new Wi-Fi settings"); apStart(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -114,9 +156,17 @@ void update(uint16_t wsClients, uint16_t alerts) {
     }
   }
 
+  bool pressed = buttonPressed(now);
+  if (!s_btnPrev && !s_btnHoldFired && now - s_btnDownMs >= WIFI_RESET_HOLD_MS) {
+    s_btnHoldFired = true;
+    Serial.println("[ap] BOOT held — restoring default Wi-Fi settings");
+    requestWifiReset();
+  }
+  applyWifiRequest();
+
   applyScanDuty();   // follows Geiger lock open/close
 
-  bool wake = buttonPressed(now) || alerts > 0;
+  bool wake = pressed || alerts > 0;
   if (!s_apOn) {
     if (wake || !s_eco) {
       Serial.println(!s_eco ? "[ap] on (eco off)" : alerts ? "[ap] on (FOLLOWING alert)" : "[ap] on (button)");
@@ -133,6 +183,35 @@ void processDns() { if (s_apOn) s_dns.processNextRequest(); }
 
 void requestEco(bool on)    { s_reqEco = on; }
 void requestHidden(bool on) { s_reqHidden = on; }
+bool requestWifi(const char* ssid, const char* pass) {
+  if ((ssid && !validSsid(ssid)) || (pass && !validPass(pass))) {
+    Serial.println("[ap] rejected Wi-Fi settings: SSID must be 1-32 chars, password empty or 8-63 printable chars");
+    return false;
+  }
+  portENTER_CRITICAL(&s_wifiMux);
+  if (!s_reqWifi) {   // start from the live values (or keep a still-pending change)
+    memcpy(s_reqSsid, s_ssid, sizeof(s_reqSsid));
+    memcpy(s_reqPass, s_pass, sizeof(s_reqPass));
+  }
+  if (ssid) strlcpy(s_reqSsid, ssid, sizeof(s_reqSsid));
+  if (pass) strlcpy(s_reqPass, pass, sizeof(s_reqPass));
+  s_reqWifi = true;
+  portEXIT_CRITICAL(&s_wifiMux);
+  return true;
+}
+
+void requestWifiReset()     { requestWifi(AP_SSID, AP_PASSWORD); }
+void ssidCopy(char out[33]) {
+  portENTER_CRITICAL(&s_wifiMux);
+  memcpy(out, s_ssid, 33);
+  portEXIT_CRITICAL(&s_wifiMux);
+}
+bool secured() {
+  portENTER_CRITICAL(&s_wifiMux);
+  bool r = strlen(s_pass) >= 8;
+  portEXIT_CRITICAL(&s_wifiMux);
+  return r;
+}
 bool eco()                  { return s_eco; }
 bool hidden()               { return s_hidden; }
 bool apOn()                 { return s_apOn; }
