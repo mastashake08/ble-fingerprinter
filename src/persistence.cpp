@@ -21,10 +21,13 @@ static volatile uint64_t s_lockKey = 0;
 static uint64_t s_ignored[MAX_IGNORED_DEVICES];
 static uint16_t s_ignoredCount = 0;
 
-// Small ring of freshly raised alerts for the SD logger.
+// Small ring of freshly raised alerts. Each consumer (SD logger, LoRa
+// notifications, watch screen) keeps its own read position, so every one of
+// them sees every alert; a slow consumer just loses the oldest entries.
 static constexpr uint8_t ALERT_RING = 8;
 static TrackedDevice s_alertRing[ALERT_RING];
-static uint8_t s_alertHead = 0, s_alertTail = 0;
+static uint32_t s_alertSeq = 0;                       // alerts pushed so far
+static uint32_t s_alertRead[ALERT_CONSUMERS] = {0};
 
 static constexpr float RSSI_EMA_ALPHA = 0.2f;
 static constexpr uint32_t EMA_WARMUP_SIGHTINGS = 5;
@@ -87,10 +90,8 @@ static void loadIgnored() {
 }
 
 static void pushAlert(const TrackedDevice& d) {
-  uint8_t next = (s_alertHead + 1) % ALERT_RING;
-  if (next == s_alertTail) s_alertTail = (s_alertTail + 1) % ALERT_RING;  // overwrite oldest
-  s_alertRing[s_alertHead] = d;
-  s_alertHead = next;
+  s_alertRing[s_alertSeq % ALERT_RING] = d;
+  s_alertSeq++;
 }
 
 static void evaluate(TrackedDevice& d, uint32_t now) {
@@ -281,10 +282,12 @@ bool movingMode()           { return s_moving; }
 void setLockKey(uint64_t k) { s_lockKey = k; }
 uint64_t lockKey()          { return s_lockKey; }
 
-bool popNewAlert(TrackedDevice& out) {
+bool popNewAlert(TrackedDevice& out, AlertConsumer who) {
   lock();
-  bool ok = s_alertTail != s_alertHead;
-  if (ok) { out = s_alertRing[s_alertTail]; s_alertTail = (s_alertTail + 1) % ALERT_RING; }
+  uint32_t& rd = s_alertRead[who];
+  if (s_alertSeq - rd > ALERT_RING) rd = s_alertSeq - ALERT_RING;   // fell behind: skip the overwritten ones
+  bool ok = rd != s_alertSeq;
+  if (ok) { out = s_alertRing[rd % ALERT_RING]; rd++; }
   unlock();
   return ok;
 }

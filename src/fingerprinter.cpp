@@ -296,6 +296,26 @@ const char* typeName(DeviceType t) {
   }
 }
 
+const char* shortLabel(DeviceType t) {
+  switch (t) {
+    case DEV_APPLE_AIRTAG:           return "AirTag";
+    case DEV_APPLE_FINDMY_ACCESSORY: return "Find My tracker";
+    case DEV_APPLE_FINDMY_DEVICE:    return "Find My (Apple)";
+    case DEV_APPLE_AIRPODS:          return "AirPods";
+    case DEV_APPLE_NEARBY_INFO:      return "iPhone/iPad/Mac";
+    case DEV_APPLE_OTHER:            return "Apple";
+    case DEV_SAMSUNG_SMARTTAG:       return "SmartTag";
+    case DEV_TILE_TRACKER:           return "Tile";
+    case DEV_META_SMART_GLASSES:     return "Meta glasses";
+    case DEV_AXON_DEVICE:            return "Axon";
+    case DEV_FLOCK_ALPR:             return "Flock ALPR";
+    case DEV_DRONE_REMOTE_ID:        return "Drone";
+    case DEV_RANDOMIZED_BLE:         return "Randomized";
+    case DEV_GENERIC_BLE:            return "BLE";
+    default:                         return "Unknown";
+  }
+}
+
 const char* companyName(uint16_t id) {
   for (const auto& c : COMPANIES) if (c.id == id) return c.name;
   return nullptr;

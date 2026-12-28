@@ -1,8 +1,10 @@
 #pragma once
 // ---------------------------------------------------------------------------
-// config.h — every tunable for the XIAO ESP32-S3 BLE fingerprinter lives here.
+// config.h — every tunable for the BLE fingerprinter lives here. Board pins
+// and features are in board.h.
 // ---------------------------------------------------------------------------
 #include <stdint.h>
+#include "board.h"
 
 // ----- SoftAP / dashboard ---------------------------------------------------
 #define AP_SSID               "BLE-Fingerprinter"   // default; changeable in the dashboard (NVS)
@@ -21,7 +23,6 @@
 #define ECO_SCAN_WINDOW_MS    30
 #define ECO_CPU_MHZ           80            // lowest clock that supports Wi-Fi + BLE
 #define ECO_WIFI_TX_POWER     WIFI_POWER_8_5dBm
-#define BOOT_BUTTON_PIN       0             // XIAO BOOT button (active LOW): wakes the AP
 
 // ----- BLE passive scan ------------------------------------------------------
 // interval/window are in milliseconds. The 20 ms gap per interval is radio
@@ -51,25 +52,13 @@
 #define WS_MAX_DEVICES_FRAME  60            // rows in "devices" (alerts/trackers sorted first)
 #define JSON_OUT_BUF_SIZE     (40 * 1024)   // PSRAM serialization buffer (frames that don't fit are skipped)
 
-// ----- Status LED (XIAO user LED, active LOW) -------------------------------
-#define LED_PIN               21
-
-// ----- Battery sense -----------------------------------------------------------
-// The XIAO ESP32-S3 has no on-board battery monitor: wire a 1:2 divider
-// (2 x 200k, BAT+ -> pin -> GND) to this ADC pin. GPIO1 = D0/A0.
-// Set to -1 to disable.
-#define BATTERY_ADC_PIN        1
-#define BATTERY_DIVIDER_RATIO  2.0f
+// ----- Battery sense (pins in board.h) -----------------------------------------
 #define BATTERY_SAMPLE_MS      5000UL
 #define BATTERY_MIN_PRESENT_MV 2800        // below this: no divider/battery detected
 
-// ----- Optional MicroSD CSV logging (XIAO ESP32-S3 Sense expansion board) ----
-// Compiled in with -DENABLE_SD_LOGGING (default). The card is detected at boot;
-// CS shares GPIO21 with the user LED, so the LED is off only when a card is in.
-#define SD_CS_PIN             21
-#define SD_SCK_PIN            7
-#define SD_MISO_PIN           8
-#define SD_MOSI_PIN           9
+// ----- Optional MicroSD CSV logging (pins in board.h) --------------------------
+// Compiled in with -DENABLE_SD_LOGGING. The card is detected at boot. On the
+// XIAO Sense, CS shares GPIO21 with the user LED (LED off while a card is in).
 #define SD_LOG_DIR            "/ble-fingerprinter"
 #define SD_SNAPSHOT_MS        60000UL       // device snapshot cadence
 #define SD_MAX_LIST_FILES     200           // log files listed in the dashboard
@@ -79,3 +68,26 @@
 #define CORE_NET              1             // WebSocket broadcaster, AsyncTCP, DNS
 #define AGGREGATOR_STACK      6144
 #define BROADCAST_STACK       8192
+
+// ----- LoRa + Reticulum / LXMF (boards with HAS_LORA) ---------------------------
+// Radio defaults; all of these are changeable from the dashboard (saved to NVS).
+// Every node you talk to must use the same frequency, bandwidth, SF and CR.
+// You are responsible for using a frequency and power that are legal where you are.
+#define LORA_DEFAULT_FREQ_MHZ   915.0f
+#define LORA_DEFAULT_BW_KHZ     125.0f
+#define LORA_DEFAULT_SF         8
+#define LORA_DEFAULT_CR         5          // 4/5
+#define LORA_DEFAULT_TX_DBM     17         // output power at the antenna connector
+#ifndef LORA_MAX_TX_DBM
+#define LORA_MAX_TX_DBM         28         // Heltec V4 FEM maximum (board.h may lower it)
+#endif
+#define RNS_DISPLAY_NAME_PREFIX "BLE Fingerprinter"
+#define RNS_ANNOUNCE_FIRST_MS   15000UL    // first announce after boot
+#define RNS_DEFAULT_ANNOUNCE_MIN 30        // re-announce interval (0 = only on demand)
+#define RNS_MAX_OPERATORS       8          // LXMF addresses allowed to send commands
+#define RNS_MAX_PEERS           16         // recently heard LXMF peers shown in the dashboard
+#define RNS_TX_GAP_MS           4000UL     // minimum gap between outgoing LXMF messages
+#define RNS_OUTBOX_LEN          8
+#define RNS_MSG_MAX_CONTENT     240        // bytes of text per LXMF message (longer replies are split)
+#define RNS_NOTIFY_DRONE_MS     (30UL * 60UL * 1000UL)  // re-notify the same drone at most every 30 min
+#define RNS_TASK_STACK          16384

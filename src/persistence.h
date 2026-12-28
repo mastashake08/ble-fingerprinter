@@ -39,6 +39,8 @@ struct TypeCounts {
   uint16_t airtag, findmy, smarttag, tile, meta_glasses, axon, flock, drone, randomized, total, tracked;
 };
 
+enum AlertConsumer : uint8_t { ALERT_SD = 0, ALERT_LORA, ALERT_SCREEN, ALERT_CONSUMERS };
+
 namespace Persistence {
   bool begin();                                  // allocate registry in PSRAM, mutex, NVS ignore list
 
@@ -65,8 +67,9 @@ namespace Persistence {
   uint64_t lockKey();
   uint16_t ignoredCount();
 
-  // Newly raised alerts, for the optional SD logger (takes the lock internally).
-  bool popNewAlert(TrackedDevice& out);
+  // Newly raised alerts (takes the lock internally). Each consumer has its own
+  // read position, so all of them see every alert.
+  bool popNewAlert(TrackedDevice& out, AlertConsumer who = ALERT_SD);
 
   // Key <-> string helpers for JSON / WS commands.
   void keyToHex(uint64_t key, char out[17]);

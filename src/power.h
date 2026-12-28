@@ -26,6 +26,9 @@ namespace Power {
   // Thread-safe requests (applied on the next update()).
   void requestEco(bool on);
   void requestHidden(bool on);
+  void requestStealth(bool on);                // stealth mode: status LED off (saved to NVS)
+  void requestApWake();                        // same as a BOOT press: AP on (and kept on a while)
+  uint32_t buttonPresses();                    // count of BOOT/PRG press edges (screen wake / OLED page button)
   // Change SoftAP credentials (saved to NVS, AP restarts). nullptr = keep that
   // field; "" password = open network. Returns false if the value is invalid
   // (SSID 1-32 chars; password empty or 8-63 printable ASCII).
@@ -34,6 +37,7 @@ namespace Power {
 
   bool eco();
   bool hidden();
+  bool stealth();
   void ssidCopy(char out[33]);                 // thread-safe copy of the current SSID
   bool secured();                              // WPA2 password set
   bool apOn();

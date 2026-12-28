@@ -107,3 +107,23 @@ Implement a **Rolling Time-Bucket Filter**:
 * **Zero Blocking Delays:** Never call `delay()` inside BLE scan callbacks or WebSocket handlers. Use `millis()` state machines and FreeRTOS queues (`xQueueSendFromISR` / `xQueueSend`) to pass parsed `DetectionEvent` structs from the NimBLE scan task to the state aggregator.
 * **Thread Safety:** Guard the shared `DeviceRegistry` map with a FreeRTOS mutex (`SemaphoreHandle_t`) when updating from the BLE task and serializing JSON in the WebSocket broadcast task.
 * **Memory Hygiene:** Pre-allocate `ArduinoJson` `JsonDocument` buffers (or reuse a static `DynamicJsonDocument` in PSRAM) to prevent heap fragmentation during long field captures.
+
+---
+
+## 6. Additional Boards (added after the original spec)
+
+The same firmware builds for three boards; pins and feature flags live in `src/board.h`, one PlatformIO env each. Every board keeps **all** XIAO features.
+
+| Env | Board | Extra features |
+|---|---|---|
+| `seeed_xiao_esp32s3` (default) | XIAO ESP32-S3 / Sense | — |
+| `heltec_wifi_lora_32_v4` | Heltec WiFi LoRa 32 V4.2/V4.3 (not V4-R8) | `HAS_LORA`: SX1262 + FEM, Reticulum/LXMF node; optional external SD module |
+| `lilygo_twatch_s3` | LilyGo T-Watch S3, 915 MHz | `HAS_LORA` + `HAS_TOUCH_UI`: LovyanGFX touchscreen UI, DRV2605 haptics, AXP2101 battery, PCF8563 clock |
+
+Rules for the LoRa / Reticulum layer (`lora_radio.*`, `rns_node.*`, `lxmf.*`):
+
+* **BLE stays strictly passive.** LoRa transmits only Reticulum announces, replies to authorized operators, and the notifications they enabled; CAD (listen-before-talk) before every frame; TX power limited to `LORA_MAX_TX_DBM`.
+* Commands are accepted only from authorized LXMF addresses (dashboard-managed, NVS-persisted) **and** only with a valid Ed25519 signature from that operator's key.
+* Over-the-air framing must stay RNode-compatible (1-byte header, split flag for >254-byte packets).
+* The Reticulum node runs in its own task; it never holds its own mutex while taking the registry lock.
+* Each alert consumer (SD, LoRa, screen) reads new alerts through `Persistence::popNewAlert(…, consumer)`.

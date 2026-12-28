@@ -31,6 +31,7 @@ main{padding:12px 12px 0;max-width:720px;margin:0 auto}
 .chip b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
 .chip span{font-size:10.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
 .chip.hot{border-color:var(--amber)} .chip.hot b{color:var(--amber)}
+[hidden]{display:none!important}
 .toggle{display:flex;align-items:center;justify-content:space-between;background:var(--panel);
   border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
 .toggle small{display:block;color:var(--dim);font-size:12px}
@@ -87,6 +88,15 @@ header.alarm{animation:alarm .6s steps(2) infinite}
 .prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:10px}
 .prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
 .note{color:var(--dim);font-size:12px;margin-top:8px}
+.rgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:0 8px}
+.rgrid .field input,.rgrid .field select{font-size:15px}
+.field select{width:100%;font:inherit;font-size:16px;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+.addr{font-family:ui-monospace,Menlo,monospace;font-size:13px;word-break:break-all;background:var(--panel2);border-radius:8px;padding:7px 9px;margin-top:6px}
+.op{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px}
+.op .who{flex:1 1 180px;min-width:0}
+.op .who small{display:block;color:var(--dim);font-family:ui-monospace,Menlo,monospace;font-size:11px;word-break:break-all}
+.op select{font:inherit;font-size:13px;color:var(--txt);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:5px}
+.cmds{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:var(--dim);white-space:pre-wrap;margin-top:6px}
 .lg{display:flex;align-items:flex-start;gap:10px;margin:8px 0;font-size:13px}
 .lg .c{width:14px;height:14px;border-radius:4px;flex:none;margin-top:2px}
 .title{font-weight:600;margin-top:3px;word-break:break-word}
@@ -137,6 +147,11 @@ header.alarm{animation:alarm .6s steps(2) infinite}
     <span class="sw"><input type="checkbox" id="eco"><i></i></span>
   </label>
 
+  <label class="toggle" id="stealthRow" hidden>
+    <div><b>Stealth Mode</b><small>Turns the status LED off so the device doesn't blink. Scanning and alerts keep working.</small></div>
+    <span class="sw"><input type="checkbox" id="stealth"><i></i></span>
+  </label>
+
   <label class="toggle">
     <div><b>Hide Wi-Fi network</b><small>Stops broadcasting the network name. Join manually: Wi-Fi → Other… → type the network name. Changing this restarts Wi-Fi.</small></div>
     <span class="sw"><input type="checkbox" id="hidden"><i></i></span>
@@ -179,6 +194,65 @@ header.alarm{animation:alarm .6s steps(2) infinite}
     <div style="text-align:center;margin-top:10px"><button id="clearIgn" class="warn">Clear ignore list</button></div>
   </section>
 
+  <section id="rnsSec" hidden>
+    <h2>LoRa · Reticulum</h2>
+    <div class="toggle">
+      <div><b>LoRa radio</b><small id="rnsNow">…</small></div>
+      <label class="sw"><input type="checkbox" id="rnsEn"><i></i></label>
+    </div>
+
+    <details class="pnl" id="rnsAddrBox" open>
+      <summary><div><b>This device's LXMF address</b><small id="rnsAnn"></small></div><span class="meta">open ▾</span></summary>
+      <div class="addr" id="rnsAddr">…</div>
+      <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px">
+        <button id="rnsCopy">Copy</button>
+        <button id="rnsAnnounce" class="on">Announce now</button>
+      </div>
+      <div class="note">Add this address as a contact in Sideband, MeshChat or NomadNet (on a Reticulum network that can reach this radio, e.g. an RNode on the same frequency and settings), then authorize yourself below. Only authorized operators can send commands; everyone else is ignored.</div>
+    </details>
+
+    <details class="pnl" id="rnsOpBox" open>
+      <summary><div><b>Operators</b><small id="rnsOpN"></small></div><span class="meta">open ▾</span></summary>
+      <div id="rnsOps"></div>
+      <div id="rnsHeardWrap"><div class="note"><b>Heard nearby</b> (LXMF announces). Tap Authorize to let that address control this device.</div><div id="rnsPeers"></div></div>
+      <div id="rnsRejWrap"><div class="note"><b>Recently refused</b> (sent a message but isn't authorized):</div><div id="rnsRej"></div></div>
+      <label class="field"><span>Authorize by address (32 hex characters)</span><input id="rnsAddH" placeholder="e.g. 7a1c…" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <div class="err" id="rnsAddErr"></div>
+      <div class="row" style="justify-content:flex-end"><button id="rnsAdd">Authorize</button></div>
+      <details style="margin-top:8px"><summary class="note" style="cursor:pointer">Commands operators can send</summary>
+        <div class="cmds">help — this list
+status — counts, alerts, battery
+alerts — devices raising Following alerts
+trackers · surv · drones — what's in range now
+nearby [n] — strongest n devices
+info &lt;id&gt; — details (id = end of the device ID, e.g. 22:33)
+ignore &lt;id&gt; · unignore &lt;id&gt;
+moving on|off · eco on|off
+stealth on|off (LED, Heltec)
+notify on|off — push new alerts and drones to you
+report &lt;minutes&gt;|off — periodic status
+ping — replies with your signal strength
+announce — re-announce this device</div></details>
+    </details>
+
+    <details class="pnl" id="rnsRadioBox">
+      <summary><div><b>Radio &amp; announce settings</b><small id="rnsRadioNow"></small></div><span class="meta">open ▾</span></summary>
+      <div class="note">Must match the other radios exactly (frequency, bandwidth, spreading factor, coding rate). Use only a frequency and power that are legal where you are, and never transmit without an antenna attached.</div>
+      <div class="rgrid">
+        <label class="field"><span>Frequency MHz</span><input id="rFreq" type="number" step="0.001" inputmode="decimal"></label>
+        <label class="field"><span>Bandwidth kHz</span><select id="rBw"><option>7.8</option><option>10.4</option><option>15.6</option><option>20.8</option><option>31.25</option><option>41.7</option><option>62.5</option><option>125</option><option>250</option><option>500</option></select></label>
+        <label class="field"><span>Spreading factor</span><select id="rSf"><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
+        <label class="field"><span>Coding rate 4/</span><select id="rCr"><option>5</option><option>6</option><option>7</option><option>8</option></select></label>
+        <label class="field"><span>TX power dBm</span><input id="rTx" type="number" step="1" inputmode="numeric"></label>
+      </div>
+      <div class="err" id="rErr"></div>
+      <div class="row" style="justify-content:flex-end"><button id="rSave">Apply radio settings</button></div>
+      <label class="field"><span>Display name (shown in Sideband)</span><input id="rName" maxlength="32"></label>
+      <label class="field"><span>Announce every (minutes, 0 = only at boot / on request)</span><input id="rAnn" type="number" min="0" max="1440" inputmode="numeric"></label>
+      <div class="row" style="justify-content:flex-end"><button id="rSave2">Save name &amp; interval</button></div>
+    </details>
+  </section>
+
   <section>
     <h2>Storage &amp; system</h2>
     <details class="pnl" id="sdBox">
@@ -196,7 +270,7 @@ header.alarm{animation:alarm .6s steps(2) infinite}
     <details class="pnl" id="otaBox">
       <summary><div><b>Firmware update</b><small id="otaNow"> · …</small></div><span class="meta">open ▾</span></summary>
       <div class="note" id="otaLock"></div>
-      <label class="field"><span>Firmware file (firmware.bin from .pio/build/seeed_xiao_esp32s3/)</span>
+      <label class="field"><span id="otaHint">Firmware file (firmware.bin)</span>
         <input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
       <div class="prog"><i id="otaProg"></i></div>
       <div class="err" id="otaMsg"></div>
@@ -258,7 +332,7 @@ const RID_IDT = ["", "serial no.", "registration", "UTM ID", "session ID"];
 
 // Server-backed switches: ignore stale state frames until the firmware echoes
 // the user's choice (or 3 s pass), so switches don't flip back under a tap.
-const TOGGLES = { moving: "moving", eco: "eco", hidden: "hidden" };   // element id -> state field / cmd
+const TOGGLES = { moving: "moving", eco: "eco", hidden: "hidden", stealth: "stealth" };   // element id -> state field / cmd
 const pending = {};
 function syncToggle(id, serverVal) {
   const p = pending[id];
@@ -272,7 +346,7 @@ let retry = 500;
 function connect() {
   ws = new WebSocket(`ws://${location.host || "192.168.4.1"}/ws`);
   ws.onopen = () => { $("#conn").classList.add("ok"); retry = 500;
-    send({cmd:"time", ts: Math.floor(Date.now() / 1000)});   // wall clock for SD log timestamps
+    send({cmd:"time", ts: Math.floor(Date.now() / 1000), tz: -new Date().getTimezoneOffset()});   // wall clock for SD log timestamps
     if (lockK) send({cmd:"lock", k:lockK});
     if (openK) send({cmd:"detail", k:openK}); };
   ws.onclose = () => { $("#conn").classList.remove("ok"); $("#hdr").textContent = "reconnecting…";
@@ -419,6 +493,8 @@ function render() {
   checkAlarms(s);
   renderSd(s);
   renderOta(s);
+  renderRns(s);
+  $("#stealthRow").hidden = s.stealth === undefined;   // boards with a status LED only
   for (const id in TOGGLES) syncToggle(id, !!s[TOGGLES[id]]);
   if (s.ssid !== undefined) {
     $("#wifiNow").textContent = ` · ${s.ssid} · ${s.secured ? "🔒 WPA2" : "open"}${s.hidden ? " · hidden" : ""}`;
@@ -608,10 +684,92 @@ $("#sdPurge").addEventListener("click", async () => {
   loadLogs();
 });
 
+// ---------------------------------------------------------------- LoRa · Reticulum
+const BOARDS = { xiao_esp32s3: "seeed_xiao_esp32s3", heltec_v4: "heltec_wifi_lora_32_v4", twatch_s3: "lilygo_twatch_s3" };
+const rns = (o) => send(Object.assign({ cmd: "rns" }, o));
+const agoTxt = (s) => s == null ? "" : fmtAgo(s) + " ago";
+const shortH = (h) => `&lt;${esc(h)}&gt;`;
+let rnsFormFilled = false, rnsEnHold = 0;
+function renderRns(s) {
+  const r = s.rns;
+  $("#rnsSec").hidden = !r;
+  if (!r) return;
+  if (Date.now() > rnsEnHold) $("#rnsEn").checked = !!r.en;
+  const sig = r.rx_ago != null ? ` · last RX ${agoTxt(r.rx_ago)} ${Math.round(r.rssi)} dBm / ${(+r.snr).toFixed(1)} dB` : "";
+  $("#rnsNow").textContent = `${r.st} · ${(+r.freq).toFixed(3)} MHz SF${r.sf} · RX ${r.rx} TX ${r.txc}${r.outbox ? ` (${r.outbox} queued)` : ""}${sig}`;
+  $("#rnsAddr").textContent = r.addr ? `<${r.addr}>` : "(starting…)";
+  $("#rnsAnn").textContent = ` · “${r.name}”${r.ann_ago != null ? ` · announced ${agoTxt(r.ann_ago)}` : ""}`;
+  $("#rnsRadioNow").textContent = ` · ${(+r.freq).toFixed(3)} MHz · BW ${r.bw} · SF${r.sf} · 4/${r.cr} · ${r.tx} dBm${r.fe && r.fe !== "none" ? ` (FEM ${r.fe}, chip ${r.chip} dBm)` : ""}`;
+  $("#rTx").max = r.txmax;
+  if (!rnsFormFilled || !$("#rnsRadioBox").open) {
+    $("#rFreq").value = (+r.freq).toFixed(3); $("#rBw").value = String(+r.bw); $("#rSf").value = String(r.sf);
+    $("#rCr").value = String(r.cr); $("#rTx").value = r.tx; $("#rName").value = r.name; $("#rAnn").value = r.ann_min;
+    rnsFormFilled = true;
+  }
+  const ops = r.ops || [];
+  $("#rnsOpN").textContent = ` · ${ops.length}`;
+  if (!document.activeElement || !document.activeElement.closest("#rnsOps")) {
+    $("#rnsOps").innerHTML = ops.length ? ops.map(o => `<div class="op" data-h="${esc(o.h)}">
+      <div class="who"><b>${esc(o.n || "Operator")}</b>${o.key ? "" : ' <span class="meta" style="color:var(--amber)">· key unknown until it announces</span>'}<small>${shortH(o.h)}</small></div>
+      <button data-op="notify" class="${o.notify ? "on" : ""}">Alerts ${o.notify ? "on" : "off"}</button>
+      <select data-op="report">${[0, 15, 30, 60, 120, 360, 720, 1440].concat([o.rep]).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => a - b)
+        .map(v => `<option value="${v}" ${v === o.rep ? "selected" : ""}>${v ? `Report ${v >= 60 && v % 60 === 0 ? v / 60 + " h" : v + " min"}` : "No reports"}</option>`).join("")}</select>
+      <button data-op="test">Test</button>
+      <button data-op="del" class="warn">Remove</button></div>`).join("")
+      : '<div class="empty">No operators yet: nobody can control this device over LoRa.</div>';
+  }
+  const peerRow = (p, extra) => `<div class="op" data-h="${esc(p.h)}"><div class="who"><b>${esc(p.n || "Unnamed")}</b> <span class="meta">${extra}</span><small>${shortH(p.h)}</small></div><button data-op="auth">Authorize</button></div>`;
+  const peers = r.peers || [], rej = r.rej || [];
+  $("#rnsHeardWrap").hidden = !peers.length;
+  $("#rnsPeers").innerHTML = peers.map(p => peerRow(p, `${agoTxt(p.ago)}${p.rssi != null ? ` · ${Math.round(p.rssi)} dBm` : ""}`)).join("");
+  $("#rnsRejWrap").hidden = !rej.length;
+  $("#rnsRej").innerHTML = rej.map(p => peerRow(p, agoTxt(p.ago))).join("");
+}
+$("#rnsSec").addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-op]"); if (!b) return;
+  const h = b.closest("[data-h]").dataset.h, op = b.dataset.op;
+  if (op === "notify") { rns({ op: "notify", h, on: !b.classList.contains("on") }); b.classList.toggle("on"); b.textContent = `Alerts ${b.classList.contains("on") ? "on" : "off"}`; }
+  else if (op === "test") { rns({ op: "test", h }); b.textContent = "Sent ✓"; }
+  else if (op === "del") { if (confirm("Remove this operator? It will no longer be able to send commands.")) rns({ op: "auth", h, on: false }); }
+  else if (op === "auth") { if (confirm("Authorize this address? It will be able to read what this device sees and change its settings over LoRa.")) rns({ op: "auth", h, on: true }); }
+});
+$("#rnsSec").addEventListener("change", (e) => {
+  const sel = e.target.closest("select[data-op=report]"); if (!sel) return;
+  rns({ op: "report", h: sel.closest("[data-h]").dataset.h, min: +sel.value });
+});
+$("#rnsEn").addEventListener("change", () => { rnsEnHold = Date.now() + 3000; rns({ op: "enable", on: $("#rnsEn").checked }); });
+$("#rnsAnnounce").addEventListener("click", () => rns({ op: "announce" }));
+$("#rnsCopy").addEventListener("click", async () => {
+  const a = state?.rns?.addr; if (!a) return;
+  try { await navigator.clipboard.writeText(a); $("#rnsCopy").textContent = "Copied ✓"; }
+  catch { prompt("Copy this address:", a); }
+});
+$("#rnsAdd").addEventListener("click", () => {
+  const h = $("#rnsAddH").value.replace(/[^0-9a-f]/gi, "").toLowerCase();
+  if (h.length !== 32) { $("#rnsAddErr").textContent = "An LXMF address is 32 hex characters."; return; }
+  $("#rnsAddErr").textContent = ""; $("#rnsAddH").value = "";
+  rns({ op: "auth", h, on: true });
+});
+$("#rSave").addEventListener("click", () => {
+  const freq = +$("#rFreq").value, tx = Math.round(+$("#rTx").value), max = state?.rns?.txmax ?? 22;
+  if (!(freq >= 150 && freq <= 960)) { $("#rErr").textContent = "Frequency must be between 150 and 960 MHz (and match your antenna)."; return; }
+  if (!(tx >= -9 && tx <= max)) { $("#rErr").textContent = `TX power must be between −9 and ${max} dBm.`; return; }
+  $("#rErr").textContent = "";
+  rns({ op: "radio", freq, bw: +$("#rBw").value, sf: +$("#rSf").value, cr: +$("#rCr").value, tx });
+  rnsFormFilled = false;
+});
+$("#rSave2").addEventListener("click", () => {
+  const name = $("#rName").value.trim();
+  if (name && name !== state?.rns?.name) rns({ op: "name", name });
+  rns({ op: "ann_int", min: Math.max(0, Math.min(1440, Math.round(+$("#rAnn").value || 0))) });
+  rnsFormFilled = false;
+});
+
 // ---------------------------------------------------------------- Firmware update
 let otaBusy = false;
 function renderOta(s) {
-  $("#otaNow").textContent = s.fw ? ` · built ${s.fw}` : "";
+  $("#otaNow").textContent = s.fw ? ` · ${s.board_label || ""} · built ${s.fw}` : "";
+  if (s.board) $("#otaHint").textContent = `Firmware file for ${s.board_label}: the release's ${s.board} firmware .bin, or firmware.bin from .pio/build/${BOARDS[s.board] || s.board}/`;
   const locked = !s.secured;
   $("#otaLock").textContent = locked
     ? "Locked: set a Wi-Fi password first (Wi-Fi settings above). Updates are blocked on an open network so a passer-by can't flash the device."
@@ -622,6 +780,9 @@ $("#otaGo").addEventListener("click", () => {
   const f = $("#otaFile").files[0];
   if (!f) { $("#otaMsg").textContent = "Choose the firmware.bin file first."; return; }
   if (!/\.bin$/i.test(f.name)) { $("#otaMsg").textContent = "That isn't a .bin firmware file."; return; }
+  if (/factory|bootloader|partitions|boot_app0/i.test(f.name)) { $("#otaMsg").textContent = "Use the firmware .bin, not the factory/bootloader/partitions image."; return; }
+  const other = Object.keys(BOARDS).find(b => b !== state?.board && f.name.toLowerCase().includes(b));
+  if (other) { $("#otaMsg").textContent = `That file is built for a different board (${other}). This is a ${state.board_label}.`; return; }
   if (!confirm(`Install ${f.name} (${fmtSize(f.size)}) and restart? Scanning stops for about 15 seconds.`)) return;
   const fd = new FormData(); fd.append("firmware", f, f.name);
   const x = new XMLHttpRequest();

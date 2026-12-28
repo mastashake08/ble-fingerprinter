@@ -13,7 +13,8 @@
 static DNSServer s_dns;
 
 static bool s_eco = false, s_hidden = false, s_apOn = false;
-static volatile int8_t s_reqEco = -1, s_reqHidden = -1;   // -1 = no pending request
+static bool s_stealth = false;                              // status LED off
+static volatile int8_t s_reqEco = -1, s_reqHidden = -1, s_reqStealth = -1;   // -1 = no pending request
 
 static char s_ssid[33] = AP_SSID, s_pass[64] = AP_PASSWORD;
 static portMUX_TYPE s_wifiMux = portMUX_INITIALIZER_UNLOCKED;   // guards the pending fields below
@@ -33,6 +34,7 @@ static void saveSettings() {
   if (p.begin("blefp", false)) {
     p.putBool("eco", s_eco);
     p.putBool("hidden", s_hidden);
+    p.putBool("stealth", s_stealth);
     p.putString("ssid", s_ssid);
     p.putString("pass", s_pass);
     p.end();
@@ -44,6 +46,7 @@ static void loadSettings() {
   if (p.begin("blefp", true)) {
     s_eco    = p.getBool("eco", false);
     s_hidden = p.getBool("hidden", AP_HIDDEN_DEFAULT);
+    s_stealth = p.getBool("stealth", false);
     if (p.isKey("ssid")) p.getString("ssid", s_ssid, sizeof(s_ssid));
     if (p.isKey("pass")) p.getString("pass", s_pass, sizeof(s_pass));
     p.end();
@@ -108,13 +111,21 @@ static void applyProfile() {
 }
 
 // BOOT button (active LOW), debounced; true on press edge.
+static volatile bool s_reqWake = false;   // virtual button press (watch touchscreen)
+static volatile uint32_t s_btnPresses = 0;   // press edges, for the OLED page button
+
 static bool buttonPressed(uint32_t now) {
+#if BOOT_BUTTON_PIN < 0
+  (void)now;
+  return false;
+#else
   bool level = digitalRead(BOOT_BUTTON_PIN);
   if (level == s_btnPrev || now - s_btnChangeMs < 50) return false;
   s_btnPrev = level;
   s_btnChangeMs = now;
-  if (level == LOW) { s_btnDownMs = now; s_btnHoldFired = false; }
+  if (level == LOW) { s_btnDownMs = now; s_btnHoldFired = false; s_btnPresses++; }
   return level == LOW;
+#endif
 }
 
 static bool validSsid(const char* s) {
@@ -150,7 +161,9 @@ static void applyWifiRequest() {
 namespace Power {
 
 void begin() {
+#if BOOT_BUTTON_PIN >= 0
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
+#endif
   loadSettings();
   apStart();
   applyProfile();
@@ -165,6 +178,14 @@ void update(uint16_t wsClients, uint16_t alerts) {
     s_reqEco = -1;
     if ((bool)r != s_eco) { s_eco = r; saveSettings(); applyProfile(); }
   }
+  r = s_reqStealth;
+  if (r >= 0) {
+    s_reqStealth = -1;
+    if ((bool)r != s_stealth) {
+      s_stealth = r; saveSettings();
+      Serial.printf("[pwr] stealth mode %s (status LED %s)\n", s_stealth ? "ON" : "off", s_stealth ? "off" : "on");
+    }
+  }
   r = s_reqHidden;
   if (r >= 0) {
     s_reqHidden = -1;
@@ -175,6 +196,7 @@ void update(uint16_t wsClients, uint16_t alerts) {
   }
 
   bool pressed = buttonPressed(now);
+  if (s_reqWake) { s_reqWake = false; pressed = true; }
   if (!s_btnPrev && !s_btnHoldFired && now - s_btnDownMs >= WIFI_RESET_HOLD_MS) {
     s_btnHoldFired = true;
     Serial.println("[ap] BOOT held — restoring default Wi-Fi settings");
@@ -200,7 +222,10 @@ void update(uint16_t wsClients, uint16_t alerts) {
 void processDns() { if (s_apOn) s_dns.processNextRequest(); }
 
 void requestEco(bool on)    { s_reqEco = on; }
+void requestApWake()        { s_reqWake = true; }
+uint32_t buttonPresses()    { return s_btnPresses; }
 void requestHidden(bool on) { s_reqHidden = on; }
+void requestStealth(bool on) { s_reqStealth = on; }
 bool requestWifi(const char* ssid, const char* pass) {
   if ((ssid && !validSsid(ssid)) || (pass && !validPass(pass))) {
     Serial.println("[ap] rejected Wi-Fi settings: SSID must be 1-32 chars, password empty or 8-63 printable chars");
@@ -232,6 +257,7 @@ bool secured() {
 }
 bool eco()                  { return s_eco; }
 bool hidden()               { return s_hidden; }
+bool stealth()              { return s_stealth; }
 bool apOn()                 { return s_apOn; }
 
 uint32_t apIdleRemainingS() {

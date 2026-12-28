@@ -78,6 +78,7 @@ namespace Fingerprinter {
   void classify(const AdvFields& f, DetectionEvent& ev);
 
   const char* typeName(DeviceType t);        // "APPLE_AIRTAG", ...
+  const char* shortLabel(DeviceType t);      // "AirTag", "Flock ALPR", ... (LoRa messages, watch screen)
   const char* vendorFor(const DetectionEvent& ev);   // human vendor string
   const char* companyName(uint16_t id);      // nullptr if unknown
   const char* ouiVendor(const uint8_t mac[6]);       // nullptr if unknown

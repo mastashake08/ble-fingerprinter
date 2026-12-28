@@ -32,6 +32,15 @@ static char             s_prefix[8];                  // "sNNNN_": current sessi
 static TrackedDevice*   s_snap = nullptr;             // PSRAM copy of the registry slice to write
 static DroneInfo        s_droneSnap[MAX_DRONES];
 
+// The card's SPI bus. Boards with a LoRa radio on the default SPI bus give the
+// card its own controller (SPI3 / HSPI) so the two never share a bus.
+#if SD_OWN_SPI_BUS
+static SPIClass         s_sdSpi(HSPI);
+static SPIClass&        s_spi = s_sdSpi;
+#else
+static SPIClass&        s_spi = SPI;
+#endif
+
 // ---------------------------------------------------------------------------
 // CSV helpers
 // ---------------------------------------------------------------------------
@@ -159,7 +168,7 @@ static void writeAlerts(uint32_t now) {
 // ---------------------------------------------------------------------------
 static void releaseBus() {
   SD.end();
-  SPI.end();
+  s_spi.end();
   s_mounted = false;
 }
 
@@ -172,9 +181,9 @@ static bool mountCard() {
     for (int attempt = 0; attempt < 2; ++attempt) {
       pinMode(SD_CS_PIN, OUTPUT);
       digitalWrite(SD_CS_PIN, HIGH);
-      SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+      s_spi.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
       delay(10);   // boot/retry path on the loop task only (never a callback): let the card power up
-      if (SD.begin(SD_CS_PIN, SPI, hz) && SD.cardType() != CARD_NONE) {
+      if (SD.begin(SD_CS_PIN, s_spi, hz) && SD.cardType() != CARD_NONE) {
         static const char* kTypes[] = { "none", "MMC", "SDSC", "SDHC/SDXC" };
         uint8_t t = SD.cardType();
         s_mounted = true;
@@ -194,15 +203,15 @@ static bool mountCard() {
 static uint32_t probeCardMb() {
   pinMode(SD_CS_PIN, OUTPUT);
   digitalWrite(SD_CS_PIN, HIGH);
-  SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
+  s_spi.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
   uint64_t mb = 0;
-  uint8_t pdrv = sdcard_init(SD_CS_PIN, &SPI, 1000000);
+  uint8_t pdrv = sdcard_init(SD_CS_PIN, &s_spi, 1000000);
   if (pdrv != 0xFF) {
     if (disk_initialize(pdrv) == 0 && sdcard_type(pdrv) != CARD_NONE)
       mb = (uint64_t)sdcard_num_sectors(pdrv) * sdcard_sector_size(pdrv) / (1024ULL * 1024ULL);
     sdcard_uninit(pdrv);
   }
-  SPI.end();
+  s_spi.end();
   return (uint32_t)mb;
 }
 
@@ -245,7 +254,7 @@ bool begin() {
     }
     s_state = SdState::NoCard;
     s_cardMb = 0;
-    Serial.println("[sd] no card found — status LED enabled. Check: Sense expansion board seated, "
+    Serial.println("[sd] no card found. Check: " SD_WIRING_HINT ", "
                    "card fully inserted, card formatted FAT32 (exFAT, the default on cards >32 GB, "
                    "is not supported). Type 'sd' on the serial console to retry.");
     return false;

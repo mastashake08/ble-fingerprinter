@@ -10,6 +10,13 @@
 #include "power.h"
 #include "sd_logger.h"
 #include "remote_id.h"
+#include "board.h"
+#if HAS_LORA
+#include "rns_node.h"
+#endif
+#if HAS_TOUCH_UI
+#include "watch_ui.h"
+#endif
 #include <ESPAsyncWebServer.h>
 #include <FS.h>
 #include <Update.h>
@@ -52,7 +59,7 @@ static constexpr const char* FW_BUILD = __DATE__ " " __TIME__;
 // ---------------------------------------------------------------------------
 // WS command queue: parsed in the AsyncTCP task, applied in the broadcaster task.
 // ---------------------------------------------------------------------------
-enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED, CMD_ECO, CMD_HIDDEN,
+enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED, CMD_ECO, CMD_HIDDEN, CMD_STEALTH,
                          CMD_DETAIL, CMD_SD_RETRY };
 struct WsCommand { CmdType type; bool on; uint64_t key; };
 static QueueHandle_t s_cmdQueue = nullptr;
@@ -64,6 +71,9 @@ static void handleWsText(const char* data, size_t len) {
   if (!strcmp(cmd, "time")) {                       // phone wall clock for SD timestamps
     uint32_t ts = doc["ts"] | 0;
     if (ts > 1700000000UL) SdLogger::setWallClock(ts);
+#if HAS_TOUCH_UI
+    if (doc["tz"].is<int>()) WatchUi::setTzOffsetMin(doc["tz"].as<int>());   // minutes east of UTC
+#endif
     return;
   }
   if (!strcmp(cmd, "wifi")) {                       // {"cmd":"wifi","ssid":"...","pass":"..."}
@@ -74,6 +84,23 @@ static void handleWsText(const char* data, size_t len) {
     Power::requestWifi(ssid, pass);
     return;                                         // validated + queued; applied in loop()
   }
+#if HAS_LORA
+  if (!strcmp(cmd, "rns")) {                        // {"cmd":"rns","op":"auth","h":"<hash>","on":true}
+    const char* op = doc["op"] | "";
+    const char* h  = doc["h"] | "";
+    if      (!strcmp(op, "announce")) RnsNode::requestAnnounce();
+    else if (!strcmp(op, "auth"))     RnsNode::requestAuthorize(h, doc["on"] | false);
+    else if (!strcmp(op, "notify"))   RnsNode::requestNotify(h, doc["on"] | false);
+    else if (!strcmp(op, "report"))   RnsNode::requestReport(h, doc["min"] | 0);
+    else if (!strcmp(op, "test"))     RnsNode::requestTest(h);
+    else if (!strcmp(op, "radio"))    RnsNode::requestRadio(doc["freq"] | 0.0f, doc["bw"] | 125.0f,
+                                                            doc["sf"] | 0, doc["cr"] | 5, doc["tx"] | 0);
+    else if (!strcmp(op, "name"))     RnsNode::requestName(doc["name"] | "");
+    else if (!strcmp(op, "ann_int"))  RnsNode::requestAnnounceInterval(doc["min"] | 0);
+    else if (!strcmp(op, "enable"))   RnsNode::requestEnabled(doc["on"] | false);
+    return;
+  }
+#endif
   WsCommand c{};
   c.key = Persistence::hexToKey(doc["k"] | "");
   c.on  = doc["on"] | false;
@@ -83,6 +110,7 @@ static void handleWsText(const char* data, size_t len) {
   else if (!strcmp(cmd, "clear_ignored")) c.type = CMD_CLEAR_IGNORED;
   else if (!strcmp(cmd, "eco"))           c.type = CMD_ECO;
   else if (!strcmp(cmd, "hidden"))        c.type = CMD_HIDDEN;
+  else if (!strcmp(cmd, "stealth"))       c.type = CMD_STEALTH;
   else if (!strcmp(cmd, "detail"))        c.type = CMD_DETAIL;
   else if (!strcmp(cmd, "sd_retry"))      c.type = CMD_SD_RETRY;
   else return;
@@ -299,6 +327,7 @@ void processCommands() {
       case CMD_CLEAR_IGNORED: Persistence::clearIgnored();          break;
       case CMD_ECO:           Power::requestEco(c.on);              break;
       case CMD_HIDDEN:        Power::requestHidden(c.on);           break;
+      case CMD_STEALTH:       Power::requestStealth(c.on);          break;
       case CMD_DETAIL:        s_detailKey = c.key;                  break;
       case CMD_SD_RETRY:      SdLogger::requestRetry();             break;
     }
@@ -322,6 +351,9 @@ void broadcastState() {
     doc["moving"]        = Persistence::movingMode();
     doc["ignored"]       = Persistence::ignoredCount();
     doc["eco"]           = Power::eco();
+#if BOARD_HAS_LED
+    doc["stealth"]       = Power::stealth();   // only on boards with a status LED
+#endif
     {
       JsonObject sd = doc["sd"].to<JsonObject>();
       sd["st"] = SdLogger::stateName();
@@ -332,6 +364,11 @@ void broadcastState() {
       }
     }
     doc["fw"] = FW_BUILD;
+    doc["board"] = BOARD_NAME;
+    doc["board_label"] = BOARD_LABEL;
+#if HAS_LORA
+    RnsNode::toJson(doc["rns"].to<JsonObject>());
+#endif
     doc["hidden"]        = Power::hidden();
     char ssid[33];
     Power::ssidCopy(ssid);
