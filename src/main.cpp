@@ -19,10 +19,17 @@
 #include "battery.h"
 #include "power.h"
 #include "sd_logger.h"
+#include "remote_id.h"
 
-static bool s_ledEnabled = true;   // false when GPIO21 is the SD card CS
+static bool s_ledEnabled = false;  // GPIO21 drives the LED only while no SD card is mounted on it
 
 static QueueHandle_t s_eventQueue = nullptr;
+
+// Registry lock held by the caller.
+static inline void ingestEvent(const DetectionEvent& ev) {
+  Persistence::ingest(ev);
+  if (ev.flags & DF_RID_MSG) RemoteId::ingest(ev);
+}
 
 // ---------------------------------------------------------------------------
 // Core 0: drain DetectionEvents into the registry.
@@ -33,10 +40,10 @@ static void aggregatorTask(void*) {
   for (;;) {
     if (xQueueReceive(s_eventQueue, &ev, pdMS_TO_TICKS(200)) == pdTRUE) {
       Persistence::lock();
-      Persistence::ingest(ev);
+      ingestEvent(ev);
       // Batch whatever else is waiting under the same lock (bounded).
       for (int i = 0; i < 32 && xQueueReceive(s_eventQueue, &ev, 0) == pdTRUE; ++i)
-        Persistence::ingest(ev);
+        ingestEvent(ev);
       Persistence::unlock();
     }
     uint32_t now = millis();
@@ -44,6 +51,7 @@ static void aggregatorTask(void*) {
       lastTick = now;
       Persistence::lock();
       Persistence::tick(now);
+      RemoteId::expire(now);
       Persistence::unlock();
     }
   }
@@ -75,6 +83,11 @@ static void broadcasterTask(void*) {
 // Status LED (active LOW): slow heartbeat normally, fast blink while any
 // FOLLOWING_ALERT is active. Disabled when an SD card owns GPIO21.
 static void updateLed() {
+  bool want = !SdLogger::mounted();
+  if (want != s_ledEnabled) {          // card mounted/unmounted: hand GPIO21 over
+    s_ledEnabled = want;
+    if (want) { pinMode(LED_PIN, OUTPUT); digitalWrite(LED_PIN, HIGH); }
+  }
   if (!s_ledEnabled) return;
   uint32_t now = millis();
   bool on = WebUi::alertCount() ? ((now / 125) % 2 == 0)
@@ -92,17 +105,14 @@ void setup() {
   Serial.printf("[boot] PSRAM %s, %u bytes free\n", psramFound() ? "found" : "MISSING",
                 (unsigned)ESP.getFreePsram());
 
-  s_ledEnabled = !SdLogger::begin();   // card present -> GPIO21 is SD CS, not the LED
-  if (s_ledEnabled) {
-    pinMode(LED_PIN, OUTPUT);
-    digitalWrite(LED_PIN, HIGH);   // off
-  }
+  SdLogger::begin();   // card present -> GPIO21 is SD CS; updateLed() claims it otherwise
 
   Battery::begin();
   Fingerprinter::begin();
   if (!Persistence::begin()) {
     Serial.println("[boot] FATAL: registry allocation failed");
   }
+  if (!RemoteId::begin()) Serial.println("[boot] Remote ID table allocation failed");
 
   s_eventQueue = xQueueCreate(DETECTION_QUEUE_LEN, sizeof(DetectionEvent));
 
@@ -118,13 +128,12 @@ void setup() {
 
 // Serial console (non-blocking): "eco on|off", "hidden on|off". Handy for
 // bench testing without joining the AP.
+// Loop task only (the SD bus and GPIO21 are owned here).
 static void retrySd() {
   if (SdLogger::active()) { Serial.println("[sd] already logging"); return; }
-  if (s_ledEnabled) digitalWrite(LED_PIN, HIGH);   // LED off before GPIO21 becomes SD CS
-  if (SdLogger::begin()) { s_ledEnabled = false; return; }
-  pinMode(LED_PIN, OUTPUT);                         // still no card: GPIO21 back to the LED
-  digitalWrite(LED_PIN, HIGH);
-  s_ledEnabled = true;
+  if (s_ledEnabled) { digitalWrite(LED_PIN, HIGH); s_ledEnabled = false; }   // LED off; GPIO21 -> SD CS
+  SdLogger::begin();
+  updateLed();   // no card: GPIO21 back to the LED
 }
 
 static void serialCommands() {
@@ -148,6 +157,12 @@ static void serialCommands() {
 
 void loop() {
   serialCommands();
+  if (SdLogger::takeRetryRequest()) retrySd();   // dashboard "Retry SD"
+  if (WebUi::rebootDue()) {                      // firmware update finished
+    Serial.println("[ota] update complete — restarting");
+    Serial.flush();
+    ESP.restart();
+  }
   Power::processDns();
   Power::update(WebUi::clientCount(), WebUi::alertCount());
   Battery::update();

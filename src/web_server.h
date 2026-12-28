@@ -18,6 +18,7 @@ namespace WebUi {
   void broadcastLock();         // Geiger mini-frame (every WS_LOCK_PERIOD_MS while locked)
   void cleanup();               // drop dead WS clients
 
+  bool rebootDue();             // a firmware update finished: loop() restarts the chip
   uint16_t clientCount();
   uint16_t alertCount();        // from the last state frame (drives the status LED)
 }

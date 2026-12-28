@@ -42,12 +42,14 @@
 #define FOLLOW_RSSI_SPREAD_DB 12            // (max_rssi - min_rssi) > this => moving with user
 #define DEVICE_EXPIRE_MS      (BUCKET_DURATION_MS * BUCKET_WINDOW)  // drop after 30 min unseen
 #define ACTIVE_DEVICE_MS      60000UL       // "currently visible" = seen in the last 60 s
+#define HIST_MINUTES          30            // per-device RSSI history: strongest smoothed RSSI per minute
+#define MAX_DRONES            16            // Remote ID drones tracked at once (PSRAM)
 
 // ----- WebSocket broadcaster ------------------------------------------------
 #define WS_FRAME_PERIOD_MS    1000          // full state frame cadence
 #define WS_LOCK_PERIOD_MS     250           // Geiger-lock mini-frame cadence (only while locked)
 #define WS_MAX_DEVICES_FRAME  60            // rows in "devices" (alerts/trackers sorted first)
-#define JSON_OUT_BUF_SIZE     (24 * 1024)   // PSRAM serialization buffer
+#define JSON_OUT_BUF_SIZE     (40 * 1024)   // PSRAM serialization buffer (frames that don't fit are skipped)
 
 // ----- Status LED (XIAO user LED, active LOW) -------------------------------
 #define LED_PIN               21
@@ -70,6 +72,7 @@
 #define SD_MOSI_PIN           9
 #define SD_LOG_DIR            "/ble-fingerprinter"
 #define SD_SNAPSHOT_MS        60000UL       // device snapshot cadence
+#define SD_MAX_LIST_FILES     200           // log files listed in the dashboard
 
 // ----- Task layout ------------------------------------------------------------
 #define CORE_BLE              0             // NimBLE host + aggregator

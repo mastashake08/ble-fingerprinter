@@ -51,6 +51,8 @@ static void loadSettings() {
   if (!s_ssid[0]) strlcpy(s_ssid, AP_SSID, sizeof(s_ssid));
 }
 
+static void apStop(const char* why);
+
 static void apStart() {
   IPAddress ip(AP_IP_OCTETS);
   WiFi.mode(WIFI_AP);
@@ -64,6 +66,22 @@ static void apStart() {
   s_lastClientMs = millis();
   Serial.printf("[ap] '%s'%s at %s (%s)\n", s_ssid, s_hidden ? " [hidden]" : "",
                 ip.toString().c_str(), pass ? "WPA2" : "open");
+}
+
+// Apply new SSID / password / visibility to the running AP without cycling the
+// Wi-Fi driver (a full off/on back-to-back races the driver's teardown and
+// logs netstack registration errors). Connected phones are disconnected.
+static void apReconfigure(const char* why) {
+  const char* pass = strlen(s_pass) >= 8 ? s_pass : nullptr;
+  if (!WiFi.softAP(s_ssid, pass, AP_CHANNEL, s_hidden ? 1 : 0, AP_MAX_CLIENTS)) {
+    Serial.println("[ap] reconfigure failed — restarting Wi-Fi");
+    apStop(why);
+    apStart();
+    return;
+  }
+  WiFi.setTxPower(s_eco ? ECO_WIFI_TX_POWER : WIFI_POWER_19_5dBm);
+  s_lastClientMs = millis();
+  Serial.printf("[ap] now '%s'%s (%s) — %s\n", s_ssid, s_hidden ? " [hidden]" : "", pass ? "WPA2" : "open", why);
 }
 
 static void apStop(const char* why) {
@@ -125,7 +143,7 @@ static void applyWifiRequest() {
   portEXIT_CRITICAL(&s_wifiMux);
   saveSettings();
   Serial.printf("[ap] settings saved: '%s' (%s)\n", s_ssid, s_pass[0] ? "WPA2" : "open");
-  if (s_apOn) { apStop("restart for new Wi-Fi settings"); apStart(); }
+  if (s_apOn) apReconfigure("new Wi-Fi settings");
 }
 
 // ---------------------------------------------------------------------------
@@ -152,7 +170,7 @@ void update(uint16_t wsClients, uint16_t alerts) {
     s_reqHidden = -1;
     if ((bool)r != s_hidden) {
       s_hidden = r; saveSettings();
-      if (s_apOn) { apStop("restart for SSID visibility"); apStart(); }   // SSID visibility needs an AP restart
+      if (s_apOn) apReconfigure("SSID visibility changed");
     }
   }
 

@@ -21,6 +21,7 @@ enum DeviceType : uint8_t {
   DEV_META_SMART_GLASSES,
   DEV_AXON_DEVICE,
   DEV_FLOCK_ALPR,
+  DEV_DRONE_REMOTE_ID,       // ASTM F3411 / FAA Remote ID broadcast (BLE service data 0xFFFA)
   DEV_TYPE_COUNT
 };
 
@@ -31,7 +32,10 @@ enum : uint8_t {
   DF_FINDMY_NEAR_OWNER= 0x04,  // Find My short frame: tag is near (registered to) its owner
   DF_HAS_NAME         = 0x08,
   DF_PAYLOAD_KEYED    = 0x10,  // registry key is a payload hash, not the MAC
+  DF_RID_MSG          = 0x20,  // event only: ev.rid holds one 25-byte Remote ID message
 };
+
+static constexpr size_t RID_MSG_LEN = 25;
 
 static constexpr size_t ADV_NAME_MAX = 24;
 
@@ -47,6 +51,7 @@ struct DetectionEvent {
   uint8_t    findmy_status;  // raw Find My status byte (battery / device type), 0 if n/a
   uint16_t   company_id;     // 0xFFFF if no manufacturer data
   char       name[ADV_NAME_MAX]; // local name if advertised (passive scan: often empty)
+  uint8_t    rid[RID_MSG_LEN];   // Remote ID message (valid when flags & DF_RID_MSG)
 };
 
 // Raw advertising payload fields extracted by the AD-structure parser.
@@ -58,6 +63,7 @@ struct AdvFields {
   uint16_t       svc_data_uuid[4];
   uint8_t        svc_data_count = 0;
   char           name[ADV_NAME_MAX] = {0};
+  const uint8_t* rid      = nullptr;  // Remote ID message (RID_MSG_LEN bytes) from service data 0xFFFA
 };
 
 namespace Fingerprinter {
@@ -77,4 +83,5 @@ namespace Fingerprinter {
   const char* ouiVendor(const uint8_t mac[6]);       // nullptr if unknown
   bool isTracker(DeviceType t);
   bool isSurveillance(DeviceType t);
+  bool isDrone(DeviceType t);
 }

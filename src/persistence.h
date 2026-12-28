@@ -31,10 +31,12 @@ struct TrackedDevice {
   bool       user_ignored;
   bool       is_following;
   char       name[ADV_NAME_MAX];
+  uint32_t   hist_min;                 // minute index (uptime) that hist[0] refers to
+  int8_t     hist[HIST_MINUTES];       // hist[i] = strongest smoothed RSSI in minute (hist_min - i); 0 = not seen
 };
 
 struct TypeCounts {
-  uint16_t airtag, findmy, smarttag, tile, meta_glasses, axon, flock, randomized, total, tracked;
+  uint16_t airtag, findmy, smarttag, tile, meta_glasses, axon, flock, drone, randomized, total, tracked;
 };
 
 namespace Persistence {
@@ -51,6 +53,8 @@ namespace Persistence {
   TypeCounts counts(uint32_t now_ms);
   uint8_t bucketsSeen(const TrackedDevice& d, uint32_t now_ms);  // distinct buckets in window
   uint32_t currentBucket(uint32_t now_ms);
+  // RSSI history aligned to now: out[0] = oldest minute .. out[HIST_MINUTES-1] = this minute; 0 = not seen.
+  void history(const TrackedDevice& d, uint32_t now_ms, int8_t out[HIST_MINUTES]);
 
   // --- UI controls (take the lock internally) ---------------------------------
   void setIgnored(uint64_t key, bool ignored);   // persisted to NVS

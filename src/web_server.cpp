@@ -9,7 +9,11 @@
 #include "battery.h"
 #include "power.h"
 #include "sd_logger.h"
+#include "remote_id.h"
 #include <ESPAsyncWebServer.h>
+#include <FS.h>
+#include <Update.h>
+#include <esp_app_format.h>
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <algorithm>
@@ -36,11 +40,20 @@ static JsonDocument*  s_doc = nullptr;      // reused for every frame
 static char*          s_out = nullptr;      // PSRAM serialization buffer
 static uint16_t*      s_order = nullptr;    // PSRAM scratch for device sort
 static volatile uint16_t s_alertCount = 0;
+static uint64_t       s_detailKey = 0;      // device row expanded in the dashboard (history sent for it)
+
+// Firmware update state (AsyncTCP task only, except s_rebootAtMs).
+static bool              s_otaActive = false, s_otaOk = false;
+static char              s_otaErr[96] = "";
+static volatile uint32_t s_rebootAtMs = 0;
+
+static constexpr const char* FW_BUILD = __DATE__ " " __TIME__;
 
 // ---------------------------------------------------------------------------
 // WS command queue: parsed in the AsyncTCP task, applied in the broadcaster task.
 // ---------------------------------------------------------------------------
-enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED, CMD_ECO, CMD_HIDDEN };
+enum CmdType : uint8_t { CMD_IGNORE, CMD_LOCK, CMD_MOVING, CMD_CLEAR_IGNORED, CMD_ECO, CMD_HIDDEN,
+                         CMD_DETAIL, CMD_SD_RETRY };
 struct WsCommand { CmdType type; bool on; uint64_t key; };
 static QueueHandle_t s_cmdQueue = nullptr;
 
@@ -54,7 +67,11 @@ static void handleWsText(const char* data, size_t len) {
     return;
   }
   if (!strcmp(cmd, "wifi")) {                       // {"cmd":"wifi","ssid":"...","pass":"..."}
-    Power::requestWifi(doc["ssid"] | (const char*)nullptr, doc["pass"] | (const char*)nullptr);
+    const char* ssid = doc["ssid"] | (const char*)nullptr;
+    const char* pass = doc["pass"] | (const char*)nullptr;
+    Serial.printf("[ws] wifi request: ssid='%s' password %u chars\n", ssid ? ssid : "(unchanged)",
+                  pass ? (unsigned)strlen(pass) : 0);   // never log the password itself
+    Power::requestWifi(ssid, pass);
     return;                                         // validated + queued; applied in loop()
   }
   WsCommand c{};
@@ -66,6 +83,8 @@ static void handleWsText(const char* data, size_t len) {
   else if (!strcmp(cmd, "clear_ignored")) c.type = CMD_CLEAR_IGNORED;
   else if (!strcmp(cmd, "eco"))           c.type = CMD_ECO;
   else if (!strcmp(cmd, "hidden"))        c.type = CMD_HIDDEN;
+  else if (!strcmp(cmd, "detail"))        c.type = CMD_DETAIL;
+  else if (!strcmp(cmd, "sd_retry"))      c.type = CMD_SD_RETRY;
   else return;
   xQueueSend(s_cmdQueue, &c, 0);
 }
@@ -84,6 +103,9 @@ static void onWsEvent(AsyncWebSocket*, AsyncWebSocketClient* client, AwsEventTyp
       // Commands are tiny: only accept complete, unfragmented text frames.
       if (info->final && info->index == 0 && info->len == len && info->opcode == WS_TEXT && len < 256)   // wifi cmd max ~140 B
         handleWsText(reinterpret_cast<const char*>(data), len);
+      else
+        Serial.printf("[ws] ignored frame: final=%d index=%u len=%u/%u opcode=%u\n", info->final,
+                      (unsigned)info->index, (unsigned)len, (unsigned)info->len, info->opcode);
       break;
     }
     default: break;
@@ -110,7 +132,7 @@ static void serveIndex(AsyncWebServerRequest* req) {
 static uint8_t priority(const TrackedDevice& d) {
   if (d.is_following) return 0;
   if (Persistence::lockKey() == d.key) return 1;
-  if (Fingerprinter::isTracker(d.type)) return 2;
+  if (Fingerprinter::isTracker(d.type) || Fingerprinter::isDrone(d.type)) return 2;
   if (Fingerprinter::isSurveillance(d.type)) return 3;
   return 4;
 }
@@ -147,6 +169,95 @@ static void fillDevice(JsonObject o, const TrackedDevice& d, uint32_t now) {
   if (d.flags & DF_FINDMY_SEPARATED)  o["fm"] = "separated";
   if (d.flags & DF_FINDMY_NEAR_OWNER) o["fm"] = "near_owner";
   if (d.findmy_status) o["bat"] = (d.findmy_status >> 6) & 0x03;   // 0 full .. 3 critical
+  if (d.type == DEV_DRONE_REMOTE_ID)
+    if (const DroneInfo* rid = RemoteId::find(d.key)) RemoteId::toJson(o["rid"].to<JsonObject>(), *rid, now);
+}
+
+static void fillHistory(JsonArray a, const TrackedDevice& d, uint32_t now) {
+  int8_t h[HIST_MINUTES];
+  Persistence::history(d, now, h);
+  for (size_t i = 0; i < HIST_MINUTES; ++i) a.add(h[i]);
+}
+
+// ---------------------------------------------------------------------------
+// SD log files: list / download / delete (only while the card is logging).
+// ---------------------------------------------------------------------------
+static void handleLogList(AsyncWebServerRequest* req) {
+  JsonDocument doc(&s_psram);
+  doc["st"]   = SdLogger::stateName();
+  doc["sess"] = SdLogger::session();
+  SdLogger::listLogs(doc["files"].to<JsonArray>());
+  AsyncResponseStream* res = req->beginResponseStream("application/json");
+  res->addHeader("Cache-Control", "no-store");
+  serializeJson(doc, *res);
+  req->send(res);
+}
+
+static void handleLogDownload(AsyncWebServerRequest* req) {
+  char path[64];
+  const AsyncWebParameter* p = req->getParam("name");
+  fs::FS* fsys = SdLogger::filesystem();
+  if (!p || !fsys || !SdLogger::logPath(p->value().c_str(), path, sizeof(path)) || !fsys->exists(path)) {
+    req->send(404, "text/plain", "Log not found (is the SD card logging?)");
+    return;
+  }
+  req->send(*fsys, path, "text/csv", /*download=*/true);
+}
+
+static void handleLogDelete(AsyncWebServerRequest* req) {
+  const AsyncWebParameter* p = req->getParam("name");
+  if (!p) { req->send(400, "text/plain", "missing name"); return; }
+  bool ok = SdLogger::deleteLog(p->value().c_str());
+  req->send(ok ? 200 : 409, "text/plain", ok ? "deleted" : "not deleted (current session, missing, or no card)");
+}
+
+// ---------------------------------------------------------------------------
+// Firmware update (OTA) over the SoftAP. Only allowed when the Wi-Fi network
+// has a password, so a passer-by on an open AP cannot flash the device.
+// ---------------------------------------------------------------------------
+static void otaFail(const char* why) {
+  strlcpy(s_otaErr, why, sizeof(s_otaErr));
+  if (s_otaActive) Update.abort();
+  s_otaActive = false;
+  s_otaOk = false;
+  Serial.printf("[ota] failed: %s\n", why);
+}
+
+static void handleOtaUpload(AsyncWebServerRequest* req, const String& filename, size_t index,
+                            uint8_t* data, size_t len, bool final) {
+  if (index == 0) {
+    s_otaOk = false;
+    s_otaErr[0] = 0;
+    if (s_otaActive) { otaFail("another update was already running"); return; }
+    if (!Power::secured()) { otaFail("Set a Wi-Fi password before updating firmware"); return; }
+    // ESP-IDF app image header: magic 0xE9 at byte 0, chip ID (LE) at byte 12.
+    if (len < 16 || data[0] != ESP_IMAGE_HEADER_MAGIC) { otaFail("Not an ESP32 firmware image (.bin)"); return; }
+    if ((data[12] | (data[13] << 8)) != ESP_CHIP_ID_ESP32S3) { otaFail("Firmware is not built for the ESP32-S3"); return; }
+    if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) { otaFail(Update.errorString()); return; }
+    s_otaActive = true;
+    Serial.printf("[ota] receiving %s\n", filename.c_str());
+  }
+  if (!s_otaActive) return;
+  if (Update.write(data, len) != len) { otaFail(Update.errorString()); return; }
+  if (final) {
+    s_otaActive = false;
+    if (Update.end(true)) {
+      s_otaOk = true;
+      Serial.printf("[ota] %u bytes written, verified\n", (unsigned)(index + len));
+    } else {
+      otaFail(Update.errorString());
+    }
+  }
+}
+
+static void handleOtaDone(AsyncWebServerRequest* req) {
+  if (s_otaActive) otaFail("upload ended early");   // client disconnected mid-file
+  bool ok = s_otaOk;
+  AsyncWebServerResponse* r = req->beginResponse(ok ? 200 : 400, "text/plain",
+                                                 ok ? "OK: restarting" : (s_otaErr[0] ? s_otaErr : "No firmware file received"));
+  r->addHeader("Connection", "close");
+  req->send(r);
+  if (ok) s_rebootAtMs = millis() + 1500;   // let the response go out first
 }
 
 // ---------------------------------------------------------------------------
@@ -169,6 +280,10 @@ void begin() {
                          "/gen_204", "/connecttest.txt", "/ncsi.txt", "/redirect",
                          "/canonical.html", "/success.txt" })
     s_server.on(p, HTTP_ANY, redirectToPortal);
+  s_server.on("/api/logs", HTTP_GET, handleLogList);
+  s_server.on("/api/log", HTTP_GET, handleLogDownload);
+  s_server.on("/api/log/delete", HTTP_POST, handleLogDelete);
+  s_server.on("/update", HTTP_POST, handleOtaDone, handleOtaUpload);
   s_server.on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest* r) { r->send(204); });
   s_server.onNotFound(redirectToPortal);
   s_server.begin();
@@ -184,6 +299,8 @@ void processCommands() {
       case CMD_CLEAR_IGNORED: Persistence::clearIgnored();          break;
       case CMD_ECO:           Power::requestEco(c.on);              break;
       case CMD_HIDDEN:        Power::requestHidden(c.on);           break;
+      case CMD_DETAIL:        s_detailKey = c.key;                  break;
+      case CMD_SD_RETRY:      SdLogger::requestRetry();             break;
     }
   }
 }
@@ -205,11 +322,16 @@ void broadcastState() {
     doc["moving"]        = Persistence::movingMode();
     doc["ignored"]       = Persistence::ignoredCount();
     doc["eco"]           = Power::eco();
-    if (SdLogger::active()) {
+    {
       JsonObject sd = doc["sd"].to<JsonObject>();
-      sd["sess"] = SdLogger::session();
-      sd["rows"] = SdLogger::rowsWritten();
+      sd["st"] = SdLogger::stateName();
+      if (uint32_t mb = SdLogger::cardMb()) sd["mb"] = mb;
+      if (SdLogger::active()) {
+        sd["sess"] = SdLogger::session();
+        sd["rows"] = SdLogger::rowsWritten();
+      }
     }
+    doc["fw"] = FW_BUILD;
     doc["hidden"]        = Power::hidden();
     char ssid[33];
     Power::ssidCopy(ssid);
@@ -231,6 +353,7 @@ void broadcastState() {
     counts["meta_glasses"] = tc.meta_glasses;
     counts["axon"]         = tc.axon;
     counts["flock"]        = tc.flock;
+    counts["drone"]        = tc.drone;
     counts["randomized"]   = tc.randomized;
     counts["total"]        = tc.total;
     counts["tracked"]      = tc.tracked;
@@ -256,6 +379,7 @@ void broadcastState() {
         a["rssi"]       = d.last_rssi;
         a["buckets"]    = Persistence::bucketsSeen(d, now);
         a["duration_m"] = (d.last_seen_ms - d.first_seen_ms) / 60000;
+        fillHistory(a["h"].to<JsonArray>(), d, now);
       }
       // Device list candidates: currently visible, alerting, or locked.
       if (now - d.last_seen_ms <= ACTIVE_DEVICE_MS || d.is_following || d.key == lk)
@@ -273,6 +397,17 @@ void broadcastState() {
     size_t nOut = std::min(nCand, (size_t)WS_MAX_DEVICES_FRAME);
     for (size_t i = 0; i < nOut; ++i) fillDevice(devices.add<JsonObject>(), reg[s_order[i]], now);
     doc["devices_total"] = nCand;
+
+    if (s_detailKey) {
+      if (const TrackedDevice* d = Persistence::find(s_detailKey)) {
+        JsonObject det = doc["detail"].to<JsonObject>();
+        char k[17];
+        Persistence::keyToHex(d->key, k);
+        det["k"]     = k;
+        det["first"] = (now - d->first_seen_ms) / 1000;   // seconds since first seen
+        fillHistory(det["h"].to<JsonArray>(), *d, now);
+      }
+    }
 
     JsonObject st = doc["stats"].to<JsonObject>();
     st["adv"]   = BleScanner::advertisementsSeen();
@@ -311,6 +446,7 @@ void broadcastLock() {
 
 void cleanup()          { s_ws.cleanupClients(AP_MAX_CLIENTS + 1); }
 uint16_t clientCount()  { return s_ws.count(); }
+bool rebootDue()        { uint32_t t = s_rebootAtMs; return t && (int32_t)(millis() - t) >= 0; }
 uint16_t alertCount()   { return s_alertCount; }
 
 }  // namespace WebUi

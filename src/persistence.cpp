@@ -33,6 +33,17 @@ static constexpr uint8_t WINDOW_MASK = (1u << BUCKET_WINDOW) - 1;
 // ---------------------------------------------------------------------------
 static inline uint32_t bucketOf(uint32_t ms) { return ms / BUCKET_DURATION_MS; }
 
+static inline uint32_t minuteOf(uint32_t ms) { return ms / 60000UL; }
+
+// Shift the per-minute history so hist[0] is minute `cur`.
+static void slideHistory(int8_t* hist, uint32_t& histMin, uint32_t cur) {
+  if (cur == histMin) return;
+  uint32_t delta = cur - histMin;
+  if (delta >= HIST_MINUTES) memset(hist, 0, HIST_MINUTES);
+  else { memmove(hist + delta, hist, HIST_MINUTES - delta); memset(hist, 0, delta); }
+  histMin = cur;
+}
+
 static void slideWindow(TrackedDevice& d, uint32_t curBucket) {
   if (curBucket == d.bucket_epoch) return;
   uint32_t delta = curBucket - d.bucket_epoch;
@@ -141,6 +152,14 @@ TrackedDevice* find(uint64_t key) {
 
 uint32_t currentBucket(uint32_t now) { return bucketOf(now); }
 
+void history(const TrackedDevice& d, uint32_t now, int8_t out[HIST_MINUTES]) {
+  int8_t h[HIST_MINUTES];
+  memcpy(h, d.hist, HIST_MINUTES);
+  uint32_t m = d.hist_min;
+  slideHistory(h, m, minuteOf(now));
+  for (size_t i = 0; i < HIST_MINUTES; ++i) out[i] = h[HIST_MINUTES - 1 - i];   // oldest first
+}
+
 uint8_t bucketsSeen(const TrackedDevice& d, uint32_t now) {
   TrackedDevice tmp = d;
   slideWindow(tmp, bucketOf(now));
@@ -162,6 +181,7 @@ void ingest(const DetectionEvent& ev) {
     d->ema_min = d->ema_max = ev.rssi;
     d->company_id = 0xFFFF;
     d->user_ignored = isIgnoredKey(ev.key);
+    d->hist_min = minuteOf(now);
   }
 
   slideWindow(*d, bucketOf(now));
@@ -180,9 +200,14 @@ void ingest(const DetectionEvent& ev) {
     if (e > d->ema_max) d->ema_max = e;
   }
 
+  slideHistory(d->hist, d->hist_min, minuteOf(now));
+  int8_t he = (int8_t)lroundf(d->rssi_ema);
+  if (he >= 0) he = -1;                               // 0 is reserved for "not seen"
+  if (d->hist[0] == 0 || he > d->hist[0]) d->hist[0] = he;
+
   // Keep the most specific classification seen (e.g. a local name arriving later).
   if (typeRank(ev.type) >= typeRank(d->type)) d->type = ev.type;
-  d->flags = ev.flags | (d->flags & DF_HAS_NAME);
+  d->flags = (ev.flags & ~DF_RID_MSG) | (d->flags & DF_HAS_NAME);
   d->findmy_status = ev.findmy_status;
   if (ev.company_id != 0xFFFF) d->company_id = ev.company_id;
   memcpy(d->mac, ev.mac, 6);
@@ -218,6 +243,7 @@ TypeCounts counts(uint32_t now) {
       case DEV_META_SMART_GLASSES:     c.meta_glasses++; break;
       case DEV_AXON_DEVICE:            c.axon++; break;
       case DEV_FLOCK_ALPR:             c.flock++; break;
+      case DEV_DRONE_REMOTE_ID:        c.drone++; break;
       case DEV_RANDOMIZED_BLE:         c.randomized++; break;
       default: break;
     }

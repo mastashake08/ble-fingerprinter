@@ -5,10 +5,13 @@
 #include "config.h"
 #include "persistence.h"
 #include "fingerprinter.h"
+#include "remote_id.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
+#include <math.h>
 
 static volatile uint32_t s_epochAtSet = 0, s_millisAtSet = 0;
+static volatile bool     s_retryRequested = false;
 
 #ifdef ENABLE_SD_LOGGING
 #include <SPI.h>
@@ -18,13 +21,20 @@ static volatile uint32_t s_epochAtSet = 0, s_millisAtSet = 0;
 #include "diskio.h"     // disk_initialize(): talk to the card without mounting
 #include <Preferences.h>
 
-static bool           s_active = false;
-static uint16_t       s_session = 0;
-static uint32_t       s_rows = 0, s_lastSnap = 0;
-static uint8_t        s_failures = 0;
-static char           s_devPath[48], s_alertPath[48];
-static TrackedDevice* s_snap = nullptr;     // PSRAM copy of the registry slice to write
+static volatile SdState s_state = SdState::NoCard;
+static volatile bool    s_mounted = false;
+static uint32_t         s_cardMb = 0;
+static uint16_t         s_session = 0;
+static uint32_t         s_rows = 0, s_lastSnap = 0;
+static uint8_t          s_failures = 0;
+static char             s_devPath[48], s_alertPath[48], s_dronePath[48];
+static char             s_prefix[8];                  // "sNNNN_": current session's files
+static TrackedDevice*   s_snap = nullptr;             // PSRAM copy of the registry slice to write
+static DroneInfo        s_droneSnap[MAX_DRONES];
 
+// ---------------------------------------------------------------------------
+// CSV helpers
+// ---------------------------------------------------------------------------
 static void csvText(File& f, const char* s) {
   f.write('"');
   for (; *s; ++s) {
@@ -45,9 +55,10 @@ static bool writeHeader(const char* path, const char* header) {
 
 static void noteResult(bool ok) {
   if (ok) { s_failures = 0; return; }
-  if (++s_failures >= 3) {
-    s_active = false;
-    Serial.println("[sd] write failed 3x — card removed? logging stopped");
+  if (++s_failures >= 3 && s_state == SdState::Logging) {
+    s_state = SdState::Error;
+    Serial.println("[sd] write failed 3x — card removed, full or read-only? logging stopped "
+                   "(Retry SD in the dashboard, or 'sd' on serial)");
   }
 }
 
@@ -73,25 +84,63 @@ static void deviceCols(File& f, const TrackedDevice& d, uint32_t now) {
            (d.flags & DF_RANDOM_ADDR) ? 1 : 0, d.is_following ? 1 : 0, d.user_ignored ? 1 : 0);
 }
 
+static void optFloat(File& f, float v, int decimals) {
+  if (isnan(v)) f.write(','); else f.printf("%.*f,", decimals, v);
+}
+
+static void droneCols(File& f, const DroneInfo& d) {
+  uint64_t k = d.key;
+  f.printf("%02X:%02X:%02X:%02X:%02X:%02X,",
+           (unsigned)(k >> 40) & 0xFF, (unsigned)(k >> 32) & 0xFF, (unsigned)(k >> 24) & 0xFF,
+           (unsigned)(k >> 16) & 0xFF, (unsigned)(k >> 8) & 0xFF, (unsigned)k & 0xFF);
+  csvText(f, d.uas_id); f.write(',');
+  f.printf("%u,", d.status);
+  if (d.lat || d.lon) f.printf("%.7f,%.7f,", d.lat / 1e7, d.lon / 1e7); else f.print(",,");
+  optFloat(f, d.alt_geo, 1);
+  optFloat(f, d.height, 1);
+  optFloat(f, d.speed, 2);
+  if (d.track < 360) f.printf("%u,", d.track); else f.write(',');
+  if (d.op_lat || d.op_lon) f.printf("%.7f,%.7f,", d.op_lat / 1e7, d.op_lon / 1e7); else f.print(",,");
+  csvText(f, d.operator_id); f.write(',');
+  csvText(f, d.self_id);
+  f.write('\n');
+}
+
 static constexpr const char* DEV_HEADER =
   "uptime_s,epoch_s,id,type,vendor,name,rssi,rssi_avg,min_rssi,max_rssi,buckets,duration_m,sightings,random,following,ignored";
+static constexpr const char* DRONE_HEADER =
+  "uptime_s,epoch_s,id,uas_id,status,lat,lon,alt_m,height_m,speed_ms,track_deg,op_lat,op_lon,operator_id,description";
 
 static void writeSnapshot(uint32_t now) {
-  // Copy devices seen since the last snapshot, then write without the lock.
-  size_t n = 0;
+  // Copy devices seen since the last snapshot (and active drones), then write without the lock.
+  size_t n = 0, nd = 0;
   if (!Persistence::lock(pdMS_TO_TICKS(200))) return;
   TrackedDevice* reg = Persistence::registry();
   for (size_t i = 0; i < MAX_TRACKED_DEVICES; ++i)
     if (reg[i].key && now - reg[i].last_seen_ms <= SD_SNAPSHOT_MS) s_snap[n++] = reg[i];
+  nd = RemoteId::snapshot(s_droneSnap, MAX_DRONES);
   Persistence::unlock();
-  if (!n) return;
 
-  File f = SD.open(s_devPath, FILE_APPEND);
-  if (!f) { noteResult(false); return; }
-  for (size_t i = 0; i < n; ++i) { timeCols(f, now); deviceCols(f, s_snap[i], now); }
-  f.close();
-  s_rows += n;
-  noteResult(true);
+  if (n) {
+    File f = SD.open(s_devPath, FILE_APPEND);
+    if (!f) { noteResult(false); return; }
+    for (size_t i = 0; i < n; ++i) { timeCols(f, now); deviceCols(f, s_snap[i], now); }
+    f.close();
+    s_rows += n;
+    noteResult(true);
+  }
+
+  size_t fresh = 0;
+  for (size_t i = 0; i < nd; ++i) if (now - s_droneSnap[i].last_ms <= SD_SNAPSHOT_MS) s_droneSnap[fresh++] = s_droneSnap[i];
+  if (fresh) {
+    if (!SD.exists(s_dronePath) && !writeHeader(s_dronePath, DRONE_HEADER)) { noteResult(false); return; }
+    File f = SD.open(s_dronePath, FILE_APPEND);
+    if (!f) { noteResult(false); return; }
+    for (size_t i = 0; i < fresh; ++i) { timeCols(f, now); droneCols(f, s_droneSnap[i]); }
+    f.close();
+    s_rows += fresh;
+    noteResult(true);
+  }
 }
 
 static void writeAlerts(uint32_t now) {
@@ -104,13 +153,14 @@ static void writeAlerts(uint32_t now) {
   }
   if (f) { f.close(); noteResult(true); }
 }
-#endif  // ENABLE_SD_LOGGING
 
-namespace SdLogger {
-
+// ---------------------------------------------------------------------------
+// Bus / mount helpers (loop task only)
+// ---------------------------------------------------------------------------
 static void releaseBus() {
   SD.end();
   SPI.end();
+  s_mounted = false;
 }
 
 // Mount with CS held high first, at conservative clock rates. Many cards (and
@@ -123,10 +173,11 @@ static bool mountCard() {
       pinMode(SD_CS_PIN, OUTPUT);
       digitalWrite(SD_CS_PIN, HIGH);
       SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
-      delay(10);   // boot/retry path only (never a callback): let the card power up
+      delay(10);   // boot/retry path on the loop task only (never a callback): let the card power up
       if (SD.begin(SD_CS_PIN, SPI, hz) && SD.cardType() != CARD_NONE) {
         static const char* kTypes[] = { "none", "MMC", "SDSC", "SDHC/SDXC" };
         uint8_t t = SD.cardType();
+        s_mounted = true;
         Serial.printf("[sd] mounted %s at %lu kHz\n", t <= CARD_SDHC ? kTypes[t] : "unknown",
                       (unsigned long)(hz / 1000));
         return true;
@@ -140,7 +191,7 @@ static bool mountCard() {
 // After a failed mount: does a card answer at all? If it does, the failure is
 // the filesystem (exFAT/NTFS/APFS/unformatted), not wiring or seating.
 // Returns the card size in MB, or 0 if no card responded.
-static uint64_t probeCardMb() {
+static uint32_t probeCardMb() {
   pinMode(SD_CS_PIN, OUTPUT);
   digitalWrite(SD_CS_PIN, HIGH);
   SPI.begin(SD_SCK_PIN, SD_MISO_PIN, SD_MOSI_PIN, SD_CS_PIN);
@@ -152,34 +203,57 @@ static uint64_t probeCardMb() {
     sdcard_uninit(pdrv);
   }
   SPI.end();
-  return mb;
+  return (uint32_t)mb;
 }
+
+// Log file names are flat "sNNNN_xxx.csv": no paths, no dot-dot.
+static bool validName(const char* n) {
+  size_t len = n ? strlen(n) : 0;
+  if (len < 5 || len > 40 || strcmp(n + len - 4, ".csv") != 0) return false;
+  for (size_t i = 0; i < len; ++i) {
+    char c = n[i];
+    if (!isalnum((unsigned char)c) && c != '_' && c != '-' && !(c == '.' && i == len - 4)) return false;
+  }
+  return true;
+}
+#endif  // ENABLE_SD_LOGGING
+
+// ===========================================================================
+namespace SdLogger {
 
 bool begin() {
 #ifdef ENABLE_SD_LOGGING
-  if (s_active) return true;
+  if (s_state == SdState::Logging) return true;
+  if (s_mounted) releaseBus();   // retry after write errors: remount from scratch
   if (!s_snap)
     s_snap = static_cast<TrackedDevice*>(heap_caps_malloc(sizeof(TrackedDevice) * MAX_TRACKED_DEVICES,
                                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!s_snap) {
     Serial.println("[sd] snapshot buffer allocation failed (PSRAM?) — SD logging off");
+    s_state = SdState::NoCard;
     return false;
   }
   if (!mountCard()) {
-    if (uint64_t mb = probeCardMb()) {
-      Serial.printf("[sd] card found (%llu MB) but it is NOT FAT32 — likely exFAT%s. Reformat it as "
+    if (uint32_t mb = probeCardMb()) {
+      s_state = SdState::NotFat;
+      s_cardMb = mb;
+      Serial.printf("[sd] card found (%lu MB) but it is NOT FAT32 — likely exFAT%s. Reformat it as "
                     "FAT32 / MS-DOS (FAT) with a Master Boot Record (this erases the card), then "
                     "power-cycle or type 'sd'. Status LED enabled.\n",
-                    mb, mb > 32768 ? " (the factory format on cards over 32 GB)" : ", NTFS, APFS or unformatted");
+                    (unsigned long)mb, mb > 32768 ? " (the factory format on cards over 32 GB)" : ", NTFS, APFS or unformatted");
       return false;
     }
+    s_state = SdState::NoCard;
+    s_cardMb = 0;
     Serial.println("[sd] no card found — status LED enabled. Check: Sense expansion board seated, "
                    "card fully inserted, card formatted FAT32 (exFAT, the default on cards >32 GB, "
                    "is not supported). Type 'sd' on the serial console to retry.");
     return false;
   }
   s_failures = 0;
+  s_cardMb = (uint32_t)(SD.cardSize() / (1024ULL * 1024ULL));
 
+  // One session number per successful mount (a retried mount starts a new session).
   Preferences p;
   if (p.begin("blefp", false)) {
     s_session = p.getUShort("sdsess", 0) + 1;
@@ -187,14 +261,22 @@ bool begin() {
     p.end();
   }
   SD.mkdir(SD_LOG_DIR);
-  snprintf(s_devPath,   sizeof(s_devPath),   SD_LOG_DIR "/s%04u_devices.csv", s_session);
-  snprintf(s_alertPath, sizeof(s_alertPath), SD_LOG_DIR "/s%04u_alerts.csv",  s_session);
-  s_active = writeHeader(s_devPath, DEV_HEADER) && writeHeader(s_alertPath, DEV_HEADER);
-  Serial.printf("[sd] %s (%llu MB card) session %u -> %s\n", s_active ? "logging" : "header write FAILED (card read-only or full?)",
-                SD.cardSize() / (1024ULL * 1024ULL), s_session, s_devPath);
-  if (!s_active) releaseBus();   // give GPIO21 back to the LED
+  snprintf(s_prefix,    sizeof(s_prefix),    "s%04u_", s_session);
+  snprintf(s_devPath,   sizeof(s_devPath),   SD_LOG_DIR "/%sdevices.csv", s_prefix);
+  snprintf(s_alertPath, sizeof(s_alertPath), SD_LOG_DIR "/%salerts.csv",  s_prefix);
+  snprintf(s_dronePath, sizeof(s_dronePath), SD_LOG_DIR "/%sdrones.csv",  s_prefix);
+  bool ok = writeHeader(s_devPath, DEV_HEADER) && writeHeader(s_alertPath, DEV_HEADER);
+  Serial.printf("[sd] %s (%lu MB card) session %u -> %s\n",
+                ok ? "logging" : "header write FAILED (card read-only or full?)",
+                (unsigned long)s_cardMb, s_session, s_devPath);
+  if (!ok) {
+    releaseBus();   // give GPIO21 back to the LED
+    s_state = SdState::Error;
+    return false;
+  }
+  s_state = SdState::Logging;
   s_lastSnap = millis();
-  return s_active;
+  return true;
 #else
   return false;
 #endif
@@ -202,7 +284,7 @@ bool begin() {
 
 void update() {
 #ifdef ENABLE_SD_LOGGING
-  if (!s_active) return;
+  if (s_state != SdState::Logging) return;
   uint32_t now = millis();
   writeAlerts(now);
   if (now - s_lastSnap >= SD_SNAPSHOT_MS) {
@@ -212,15 +294,75 @@ void update() {
 #endif
 }
 
+void requestRetry()     { s_retryRequested = true; }
+bool takeRetryRequest() { bool r = s_retryRequested; s_retryRequested = false; return r; }
+
 #ifdef ENABLE_SD_LOGGING
-bool     active()      { return s_active; }
+bool     active()      { return s_state == SdState::Logging; }
+bool     mounted()     { return s_mounted; }
+SdState  state()       { return s_state; }
+uint32_t cardMb()      { return s_cardMb; }
 uint16_t session()     { return s_session; }
 uint32_t rowsWritten() { return s_rows; }
+fs::FS*  filesystem()  { return active() ? &SD : nullptr; }
+
+bool logPath(const char* name, char* out, size_t outSize) {
+  if (!active() || !validName(name)) return false;
+  snprintf(out, outSize, SD_LOG_DIR "/%s", name);
+  return true;
+}
+
+size_t listLogs(JsonArray out) {
+  if (!active()) return 0;
+  File dir = SD.open(SD_LOG_DIR);
+  if (!dir || !dir.isDirectory()) return 0;
+  size_t n = 0;
+  for (File f = dir.openNextFile(); f && n < SD_MAX_LIST_FILES; f = dir.openNextFile()) {
+    const char* name = f.name();
+    const char* base = strrchr(name, '/');
+    base = base ? base + 1 : name;
+    if (!f.isDirectory() && validName(base)) {
+      JsonObject o = out.add<JsonObject>();
+      o["n"] = base;   // copied: const char* from a temporary File is not kept
+      o["s"] = (uint32_t)f.size();
+      if (!strncmp(base, s_prefix, strlen(s_prefix))) o["cur"] = true;
+      n++;
+    }
+    f.close();
+  }
+  dir.close();
+  return n;
+}
+
+bool deleteLog(const char* name) {
+  char path[64];
+  if (!logPath(name, path, sizeof(path))) return false;
+  if (!strncmp(name, s_prefix, strlen(s_prefix))) return false;   // never the live session
+  return SD.remove(path);
+}
 #else
 bool     active()      { return false; }
+bool     mounted()     { return false; }
+SdState  state()       { return SdState::Off; }
+uint32_t cardMb()      { return 0; }
 uint16_t session()     { return 0; }
 uint32_t rowsWritten() { return 0; }
+fs::FS*  filesystem()  { return nullptr; }
+bool     logPath(const char*, char*, size_t) { return false; }
+size_t   listLogs(JsonArray) { return 0; }
+bool     deleteLog(const char*) { return false; }
 #endif
+
+const char* stateName() {
+  switch (state()) {
+    case SdState::Off:     return "off";
+    case SdState::NoCard:  return "none";
+    case SdState::NotFat:  return "notfat";
+    case SdState::Logging: return "logging";
+    case SdState::Error:   return "error";
+  }
+  return "none";
+}
 
 void setWallClock(uint32_t epochS) {
   s_millisAtSet = millis();

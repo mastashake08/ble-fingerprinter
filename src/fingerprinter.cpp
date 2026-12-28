@@ -22,6 +22,8 @@ static constexpr uint16_t CID_TILE           = 0x0642;
 static constexpr uint16_t UUID_SMARTTAG      = 0xFD5A;  // Samsung SmartTag
 static constexpr uint16_t UUID_TILE          = 0xFEED;  // Tile
 static constexpr uint16_t UUID_TILE_ALT      = 0xFEEC;  // Tile (secondary)
+static constexpr uint16_t UUID_REMOTE_ID     = 0xFFFA;  // ASTM F3411 Remote ID (ASTM International)
+static constexpr uint8_t  RID_APP_CODE       = 0x0D;    // Open Drone ID application code
 
 // Apple continuity / Find My TLV subtypes (inside 0x004C manufacturer data)
 static constexpr uint8_t  APPLE_PROXIMITY_PAIRING = 0x07; // AirPods & Beats
@@ -210,10 +212,15 @@ bool parseAdStructures(const uint8_t* data, size_t len, AdvFields& out) {
         }
         break;
       }
-      case 0x16:                                   // service data, 16-bit UUID
-        if (plen >= 2 && out.svc_data_count < 4)
-          out.svc_data_uuid[out.svc_data_count++] = p[0] | (p[1] << 8);
+      case 0x16: {                                 // service data, 16-bit UUID
+        if (plen < 2) break;
+        uint16_t u = p[0] | (p[1] << 8);
+        if (out.svc_data_count < 4) out.svc_data_uuid[out.svc_data_count++] = u;
+        // Remote ID (BLE 4 legacy): [FA FF][0x0D app code][counter][25-byte message]
+        if (u == UUID_REMOTE_ID && plen >= 4 + RID_MSG_LEN && p[2] == RID_APP_CODE && !out.rid)
+          out.rid = p + 4;
         break;
+      }
       case 0xFF:                                   // manufacturer specific data
         if (plen >= 2 && !out.mfg) { out.mfg = p; out.mfg_len = plen; }
         break;
@@ -236,6 +243,12 @@ void classify(const AdvFields& f, DetectionEvent& ev) {
   const bool randomAddr = ev.flags & DF_RANDOM_ADDR;
 
   // 1. Manufacturer data / service UUID signatures (most specific)
+  if (f.rid) {
+    ev.type = DEV_DRONE_REMOTE_ID;
+    memcpy(ev.rid, f.rid, RID_MSG_LEN);
+    ev.flags |= DF_RID_MSG;
+    return;
+  }
   if (ev.company_id == CID_APPLE) { classifyApple(f.mfg, f.mfg_len, ev); return; }
   if (hasUuid(f, UUID_SMARTTAG))  { ev.type = DEV_SAMSUNG_SMARTTAG; return; }
   if (ev.company_id == CID_TILE || hasUuid(f, UUID_TILE) || hasUuid(f, UUID_TILE_ALT)) {
@@ -278,6 +291,7 @@ const char* typeName(DeviceType t) {
     case DEV_META_SMART_GLASSES:     return "META_SMART_GLASSES";
     case DEV_AXON_DEVICE:            return "AXON_DEVICE";
     case DEV_FLOCK_ALPR:             return "FLOCK_ALPR";
+    case DEV_DRONE_REMOTE_ID:        return "DRONE_REMOTE_ID";
     default:                         return "UNKNOWN";
   }
 }
@@ -305,6 +319,7 @@ const char* vendorFor(const DetectionEvent& ev) {
     case DEV_META_SMART_GLASSES:     return "Meta / Luxottica";
     case DEV_AXON_DEVICE:            return "Axon";
     case DEV_FLOCK_ALPR:             return "Flock Safety";
+    case DEV_DRONE_REMOTE_ID:        return "Drone (Remote ID)";
     default: break;
   }
   if (ev.company_id != 0xFFFF) { const char* c = companyName(ev.company_id); if (c) return c; }
@@ -320,5 +335,7 @@ bool isTracker(DeviceType t) {
 bool isSurveillance(DeviceType t) {
   return t == DEV_AXON_DEVICE || t == DEV_FLOCK_ALPR || t == DEV_META_SMART_GLASSES;
 }
+
+bool isDrone(DeviceType t) { return t == DEV_DRONE_REMOTE_ID; }
 
 }  // namespace Fingerprinter

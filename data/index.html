@@ -8,7 +8,7 @@
 <style>
 :root{
   --bg:#0b0e13;--panel:#131820;--panel2:#1a212c;--line:#252e3b;--txt:#e6ebf2;--dim:#8a96a8;
-  --red:#ff4d5e;--amber:#ffb340;--green:#35d07f;--blue:#4da3ff;--violet:#b18cff;--cyan:#38d6e0;
+  --red:#ff4d5e;--amber:#ffb340;--green:#35d07f;--blue:#4da3ff;--violet:#b18cff;--cyan:#38d6e0;--pink:#ff6fb5;
   --r:12px;
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -26,7 +26,7 @@ h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.2px}
 .batt.low{color:var(--red)} .batt.mid{color:var(--amber)} .batt.ok{color:var(--green)}
 .meta{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
 main{padding:12px 12px 0;max-width:720px;margin:0 auto}
-.chips{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:12px}
+.chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(64px,1fr));gap:6px;margin-bottom:12px}
 .chip{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:7px 6px;text-align:center}
 .chip b{display:block;font-size:19px;font-variant-numeric:tabular-nums}
 .chip span{font-size:10.5px;color:var(--dim);text-transform:uppercase;letter-spacing:.4px}
@@ -34,16 +34,16 @@ main{padding:12px 12px 0;max-width:720px;margin:0 auto}
 .toggle{display:flex;align-items:center;justify-content:space-between;background:var(--panel);
   border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
 .toggle small{display:block;color:var(--dim);font-size:12px}
-details.wifi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
-details.wifi summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
-details.wifi summary::-webkit-details-marker{display:none}
-details.wifi summary small{color:var(--dim);font-size:12px}
+details.pnl{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px 12px;margin-bottom:12px}
+details.pnl summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center}
+details.pnl summary::-webkit-details-marker{display:none}
+details.pnl summary small{color:var(--dim);font-size:12px}
 .field{display:block;margin-top:10px}
 .field span{display:block;font-size:12px;color:var(--dim);margin-bottom:4px}
 .field input{width:100%;font:inherit;font-size:16px;color:var(--txt);background:var(--panel2);
   border:1px solid var(--line);border-radius:8px;padding:9px 10px}
 .field input:focus{outline:none;border-color:var(--blue)}
-.wifi .err{color:var(--red);font-size:12px;min-height:16px;margin-top:6px}
+.pnl .err{color:var(--red);font-size:12px;min-height:16px;margin-top:6px}
 .sw{position:relative;width:48px;height:28px;flex:none}
 .sw input{opacity:0;width:0;height:0}
 .sw i{position:absolute;inset:0;border-radius:14px;background:var(--line);transition:.2s}
@@ -71,6 +71,24 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weig
 .b-apple{background:rgba(77,163,255,.14);color:var(--blue)}
 .b-meta{background:rgba(177,140,255,.16);color:var(--violet)}
 .b-fol{background:var(--red);color:#fff}
+.b-drone{background:rgba(255,111,181,.16);color:var(--pink)}
+.card{cursor:pointer}
+.rid{font-size:12.5px;margin-top:3px}
+.hist{width:100%;height:auto;display:block;margin:8px 0 2px;background:var(--panel2);border-radius:8px}
+.histlbl{display:flex;justify-content:space-between;font-size:10.5px;color:var(--dim)}
+.detail{margin-top:8px;border-top:1px solid var(--line);padding-top:8px;font-size:12.5px;cursor:default}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 12px;margin-top:6px}
+.kv span{color:var(--dim)}
+.detail a,.files a{color:var(--blue)}
+header.alarm{animation:alarm .6s steps(2) infinite}
+@keyframes alarm{0%{background:rgba(255,77,94,.9)}100%{background:rgba(11,14,19,.94)}}
+.files .f{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:13px}
+.files .f small{color:var(--dim)}
+.prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:10px}
+.prog i{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
+.note{color:var(--dim);font-size:12px;margin-top:8px}
+.lg{display:flex;align-items:flex-start;gap:10px;margin:8px 0;font-size:13px}
+.lg .c{width:14px;height:14px;border-radius:4px;flex:none;margin-top:2px}
 .title{font-weight:600;margin-top:3px;word-break:break-word}
 .id{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--dim)}
 .rssi{text-align:right;font-variant-numeric:tabular-nums;flex:none}
@@ -124,13 +142,19 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weig
     <span class="sw"><input type="checkbox" id="hidden"><i></i></span>
   </label>
 
-  <details class="wifi" id="wifiBox">
+  <label class="toggle">
+    <div><b>Alert sound</b><small>Alarm + vibration (Android) on a new Following alert, chirp on a new drone. Keep this page open with the screen on: phones pause sound when locked.</small></div>
+    <span class="sw"><input type="checkbox" id="alertSound"><i></i></span>
+  </label>
+
+  <details class="wifi pnl" id="wifiBox">
     <summary><div><b>Wi-Fi settings</b><small id="wifiNow"> · loading…</small></div><span class="meta">edit ▾</span></summary>
     <label class="field"><span>Network name (SSID)</span>
       <input id="wSsid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
     <label class="field"><span>Password: leave blank for an open network, otherwise 8–63 characters</span>
       <input id="wPass" type="password" maxlength="63" autocomplete="new-password" autocapitalize="off" spellcheck="false"></label>
     <label class="row" style="margin-top:8px;font-size:13px;color:var(--dim)"><input type="checkbox" id="wShow"> Show password</label>
+    <div class="note" id="wHidden" style="color:var(--amber)"></div>
     <div class="err" id="wErr"></div>
     <div class="row" style="justify-content:flex-end"><button id="wSave" class="on">Save &amp; restart Wi-Fi</button></div>
     <small class="meta">Forgot it? Hold the BOOT button for 5 s to restore “BLE-Fingerprinter” (open).</small>
@@ -147,11 +171,49 @@ button.danger{background:var(--red);border-color:var(--red);color:#fff;font-weig
       <button data-f="all" class="on">All</button>
       <button data-f="trk">Trackers</button>
       <button data-f="surv">Surveillance</button>
+      <button data-f="drone">Drones</button>
       <button data-f="apple">Apple</button>
       <button data-f="ign">Ignored</button>
     </div>
     <div id="devices"></div>
     <div style="text-align:center;margin-top:10px"><button id="clearIgn" class="warn">Clear ignore list</button></div>
+  </section>
+
+  <section>
+    <h2>Storage &amp; system</h2>
+    <details class="pnl" id="sdBox">
+      <summary><div><b>SD card &amp; logs</b><small id="sdNow"> · …</small></div><span class="meta">open ▾</span></summary>
+      <div class="note" id="sdHelp"></div>
+      <div class="row" style="justify-content:flex-end;gap:6px;margin-top:8px">
+        <button id="sdRetry">Retry SD</button>
+        <button id="sdRefresh">Refresh list</button>
+        <button id="sdPurge" class="warn">Delete old logs</button>
+      </div>
+      <div class="files" id="sdFiles"></div>
+      <div class="note">To download, open <b>http://192.168.4.1</b> in Safari or Chrome: the pop-up Wi-Fi sign-in window can't save files.</div>
+    </details>
+
+    <details class="pnl" id="otaBox">
+      <summary><div><b>Firmware update</b><small id="otaNow"> · …</small></div><span class="meta">open ▾</span></summary>
+      <div class="note" id="otaLock"></div>
+      <label class="field"><span>Firmware file (firmware.bin from .pio/build/seeed_xiao_esp32s3/)</span>
+        <input id="otaFile" type="file" accept=".bin,application/octet-stream"></label>
+      <div class="prog"><i id="otaProg"></i></div>
+      <div class="err" id="otaMsg"></div>
+      <div class="row" style="justify-content:flex-end"><button id="otaGo" class="on">Install &amp; restart</button></div>
+    </details>
+
+    <details class="pnl">
+      <summary><div><b>What the colors mean</b></div><span class="meta">open ▾</span></summary>
+      <div class="lg"><span class="c" style="background:var(--red)"></span><div><b>Red</b>: Following alert (red card, red FOLLOWING badge), surveillance gear (Axon, Flock), or a very close signal (stronger than −55 dBm). A flashing red header means a new alert just fired.</div></div>
+      <div class="lg"><span class="c" style="background:var(--amber)"></span><div><b>Amber</b>: personal trackers (AirTag, Find My, SmartTag, Tile), nearby signal (−55 to −70 dBm), the 5-minute buckets a device was seen in, and any device-type count above zero.</div></div>
+      <div class="lg"><span class="c" style="background:var(--green)"></span><div><b>Green</b>: distant signal (weaker than −70 dBm), a switch that is on, and the dot next to the title when the dashboard is connected.</div></div>
+      <div class="lg"><span class="c" style="background:var(--pink)"></span><div><b>Pink</b>: drones broadcasting Remote ID.</div></div>
+      <div class="lg"><span class="c" style="background:var(--violet)"></span><div><b>Purple</b>: Meta / Ray-Ban smart glasses (can record video).</div></div>
+      <div class="lg"><span class="c" style="background:var(--blue)"></span><div><b>Blue</b>: Apple phones, Macs and AirPods (normal Apple traffic), and the selected tab or button.</div></div>
+      <div class="lg"><span class="c" style="background:var(--cyan)"></span><div><b>Cyan</b>: the device you have Geiger-locked, and the signal-history graphs.</div></div>
+      <div class="lg"><span class="c" style="background:var(--line)"></span><div><b>Grey</b>: ordinary Bluetooth devices. Faded cards are ones you ignored.</div></div>
+    </details>
   </section>
 
   <div id="stats"></div>
@@ -184,10 +246,15 @@ const LABEL = {
   APPLE_AIRTAG:"AirTag", APPLE_FINDMY_ACCESSORY:"Find My tracker", APPLE_FINDMY_DEVICE:"Find My (Apple device)",
   APPLE_AIRPODS:"AirPods", APPLE_NEARBY_INFO:"iPhone/iPad/Mac", APPLE_OTHER:"Apple",
   SAMSUNG_SMARTTAG:"SmartTag", TILE_TRACKER:"Tile", META_SMART_GLASSES:"Meta glasses",
-  AXON_DEVICE:"Axon", FLOCK_ALPR:"Flock ALPR", RANDOMIZED_BLE:"Randomized", GENERIC_BLE:"BLE", UNKNOWN:"Unknown"
+  AXON_DEVICE:"Axon", FLOCK_ALPR:"Flock ALPR", DRONE_REMOTE_ID:"Drone", RANDOMIZED_BLE:"Randomized", GENERIC_BLE:"BLE", UNKNOWN:"Unknown"
 };
-const badgeClass = (t) => TRACKERS.has(t) ? "b-tracker" : t === "META_SMART_GLASSES" ? "b-meta"
+const DRONE = "DRONE_REMOTE_ID";
+const badgeClass = (t) => TRACKERS.has(t) ? "b-tracker" : t === DRONE ? "b-drone" : t === "META_SMART_GLASSES" ? "b-meta"
   : SURV.has(t) ? "b-surv" : t.startsWith("APPLE") ? "b-apple" : "";
+const RID_STATUS = ["status undeclared", "on the ground", "airborne", "EMERGENCY", "Remote ID failure"];
+const RID_UA = ["", "aeroplane", "multirotor", "gyroplane", "VTOL", "ornithopter", "glider", "kite", "balloon",
+                "tethered balloon", "airship", "parachute", "rocket", "tethered aircraft", "ground obstacle", "other"];
+const RID_IDT = ["", "serial no.", "registration", "UTM ID", "session ID"];
 
 // Server-backed switches: ignore stale state frames until the firmware echoes
 // the user's choice (or 3 s pass), so switches don't flip back under a tap.
@@ -198,7 +265,7 @@ function syncToggle(id, serverVal) {
   if (p && (serverVal === p.val || Date.now() - p.at > 3000)) delete pending[id];
   if (!pending[id]) $("#" + id).checked = serverVal;
 }
-let ws, state = null, filter = "all", lockK = null, lockMeta = null;
+let ws, state = null, filter = "all", lockK = null, lockMeta = null, openK = null;
 let retry = 500;
 
 // ---------------------------------------------------------------- WebSocket
@@ -206,7 +273,8 @@ function connect() {
   ws = new WebSocket(`ws://${location.host || "192.168.4.1"}/ws`);
   ws.onopen = () => { $("#conn").classList.add("ok"); retry = 500;
     send({cmd:"time", ts: Math.floor(Date.now() / 1000)});   // wall clock for SD log timestamps
-    if (lockK) send({cmd:"lock", k:lockK}); };
+    if (lockK) send({cmd:"lock", k:lockK});
+    if (openK) send({cmd:"detail", k:openK}); };
   ws.onclose = () => { $("#conn").classList.remove("ok"); $("#hdr").textContent = "reconnecting…";
                        setTimeout(connect, retry); retry = Math.min(retry * 2, 5000); };
   ws.onerror = () => ws.close();
@@ -230,11 +298,72 @@ function bucketDots(bf) {
   return `<span class="bk" title="last 6 × 5-min buckets">${h}</span>`;
 }
 
+// 30-minute RSSI history (oldest .. newest, 0 = not seen that minute) as an SVG.
+function histSvg(h) {
+  if (!h || !h.length) return "";
+  const W = 300, H = 48, n = h.length, y = (v) => (H - 3 - pct(v) / 100 * (H - 6)).toFixed(1);
+  let path = "", dots = "", pen = false;
+  h.forEach((v, i) => {
+    if (!v) { pen = false; return; }
+    const x = ((i + 0.5) / n * W).toFixed(1);
+    path += (pen ? "L" : "M") + x + " " + y(v); pen = true;
+    dots += `<circle cx="${x}" cy="${y(v)}" r="2.2" fill="${rssiColor(v)}"/>`;
+  });
+  const grid = [-90, -70, -55].map(db => `<line x1="0" x2="${W}" y1="${y(db)}" y2="${y(db)}" stroke="#252e3b"/>`).join("");
+  return `<svg class="hist" viewBox="0 0 ${W} ${H}">${grid}<path d="${path}" fill="none" stroke="#38d6e0" stroke-width="1.5"/>${dots}</svg>
+    <div class="histlbl"><span>30 min ago</span><span>strongest signal per minute (higher = closer)</span><span>now</span></div>`;
+}
+const fmtAgo = (s) => s < 90 ? s + " s" : s < 5400 ? Math.round(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
+const fmtDist = (m) => m < 1000 ? Math.round(m) + " m" : (m / 1000).toFixed(m < 10000 ? 2 : 1) + " km";
+function distM(lat1, lon1, lat2, lon2) {
+  const r = Math.PI / 180, dLat = (lat2 - lat1) * r, dLon = (lon2 - lon1) * r;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371000 * Math.asin(Math.sqrt(x));
+}
+const mapLink = (lat, lon, label) =>
+  `<a href="https://maps.google.com/?q=${lat},${lon}" target="_blank" rel="noopener">${lat.toFixed(5)}, ${lon.toFixed(5)}</a>${label ? " " + label : ""}`;
+
+// One-line Remote ID summary shown on every drone card.
+function ridLine(r) {
+  if (!r) return '<div class="rid meta">Waiting for Remote ID details…</div>';
+  const p = [];
+  if (r.st !== undefined) p.push(RID_STATUS[r.st] || "status " + r.st);
+  if (r.h !== undefined) p.push(`${r.h} m ${r.href ? "above ground" : "above takeoff"}`);
+  else if (r.alt !== undefined) p.push(`${r.alt} m altitude`);
+  if (r.spd !== undefined) p.push(`${r.spd} m/s`);
+  if (r.lat !== undefined && r.op_lat !== undefined) p.push(`pilot ${fmtDist(distM(r.lat, r.lon, r.op_lat, r.op_lon))} from drone`);
+  return `<div class="rid" style="color:${r.st === 3 ? "var(--red)" : "var(--pink)"}">${esc(p.join(" · ") || "Remote ID")}</div>`;
+}
+
+function detailBlock(d) {
+  const det = state.detail && state.detail.k === d.k ? state.detail : null;
+  const h = d.h || det?.h;
+  const kv = [];
+  kv.push(["Type", esc(LABEL[d.type] || d.type) + (d.vendor ? " · " + esc(d.vendor) : "")]);
+  kv.push(["Signal", `now ${d.rssi} dBm · strongest ${d.max ?? "?"} · weakest ${d.min ?? "?"}${d.spread !== undefined ? " · drift " + d.spread + " dB" : ""}`]);
+  kv.push(["Seen", `${d.n ?? "?"} packets over ${d.duration_m} min${det ? " · first seen " + fmtAgo(det.first) + " ago" : ""}`]);
+  const r = d.rid;
+  if (r) {
+    if (r.uas) kv.push(["Drone ID", esc(r.uas) + (r.idt ? ` <span>(${RID_IDT[r.idt] || "type " + r.idt})</span>` : "")]);
+    if (r.uat) kv.push(["Aircraft", esc(RID_UA[r.uat] || "type " + r.uat)]);
+    if (r.lat !== undefined) kv.push(["Drone at", mapLink(r.lat, r.lon, r.loc_s > 10 ? `<span>(${fmtAgo(r.loc_s)} ago)</span>` : "")]);
+    if (r.alt !== undefined) kv.push(["Altitude", `${r.alt} m${r.h !== undefined ? ` · ${r.h} m ${r.href ? "above ground" : "above takeoff"}` : ""}`]);
+    if (r.spd !== undefined) kv.push(["Moving", `${r.spd} m/s${r.trk !== undefined ? " heading " + r.trk + "°" : ""}${r.vs ? ` · ${r.vs > 0 ? "climbing" : "descending"} ${Math.abs(r.vs)} m/s` : ""}`]);
+    if (r.op_lat !== undefined) kv.push(["Pilot at", mapLink(r.op_lat, r.op_lon, "")]);
+    if (r.op_id) kv.push(["Operator", esc(r.op_id)]);
+    if (r.desc) kv.push(["Flight", esc(r.desc)]);
+  }
+  return `<div class="detail">
+    ${h ? histSvg(h) : '<div class="meta">Loading signal history…</div>'}
+    <div class="kv">${kv.map(([k, v]) => `<span>${k}</span><div>${v}</div>`).join("")}</div>
+  </div>`;
+}
+
 function deviceCard(d, isAlert) {
   const t = d.type, cls = ["card"];
   if (d.ign) cls.push("ign");
   if (d.k === lockK) cls.push("locked");
-  const title = esc(d.name || d.vendor || LABEL[t]);
+  const title = esc((d.rid && d.rid.uas) || d.name || d.vendor || LABEL[t]);
   const extra = [];
   if (d.fm) extra.push(d.fm === "separated" ? "away from owner" : "near owner");
   if (d.bat !== undefined) extra.push("batt " + ["full","med","low","crit"][d.bat]);
@@ -246,6 +375,7 @@ function deviceCard(d, isAlert) {
         ${d.fol || isAlert ? '<span class="badge b-fol">FOLLOWING</span>' : ""}
         <div class="title">${title}</div>
         <div class="id">${esc(d.id)}${d.rnd ? " · random" : ""}</div>
+        ${t === DRONE ? ridLine(d.rid) : ""}
       </div>
       <div class="rssi"><b style="color:${rssiColor(r)}">${r}</b><div class="meta">dBm</div></div>
     </div>
@@ -259,6 +389,7 @@ function deviceCard(d, isAlert) {
         <button data-act="ignore" data-on="${d.ign ? 0 : 1}" class="warn">${d.ign ? "Unignore" : "Ignore"}</button>
       </div>
     </div>
+    ${d.k === openK ? detailBlock(d) : isAlert && d.h ? histSvg(d.h) : ""}
   </div>`;
 }
 
@@ -266,6 +397,7 @@ function passes(d) {
   switch (filter) {
     case "trk": return TRACKERS.has(d.type);
     case "surv": return SURV.has(d.type);
+    case "drone": return d.type === DRONE;
     case "apple": return d.type.startsWith("APPLE");
     case "ign": return !!d.ign;
     default: return true;
@@ -274,19 +406,25 @@ function passes(d) {
 
 // Client-side stable order (priority group, then 5 dB RSSI bands, then key)
 // so rows don't jump under the user's finger every second.
-const prio = (d) => d.fol ? 0 : d.k === lockK ? 1 : TRACKERS.has(d.type) ? 2 : SURV.has(d.type) ? 3 : 4;
+const prio = (d) => d.fol ? 0 : d.k === lockK ? 1 : (TRACKERS.has(d.type) || d.type === DRONE) ? 2 : SURV.has(d.type) ? 3 : 4;
 const band = (d) => Math.floor((d.rssi ?? -100) / 5);
 
 function render() {
   const s = state, c = s.counts;
   $("#hdr").textContent = `up ${fmtUp(s.uptime_s)} · bucket ${s.active_bucket}`;
   const chips = [["AirTag", c.airtag], ["Find My", c.findmy], ["SmartTag", c.smarttag], ["Tile", c.tile],
-                 ["Meta", c.meta_glasses], ["Axon", c.axon], ["Flock", c.flock], ["Nearby", c.total]];
+                 ["Drone", c.drone ?? 0], ["Meta", c.meta_glasses], ["Axon", c.axon], ["Flock", c.flock], ["Nearby", c.total]];
   $("#chips").innerHTML = chips.map(([n, v], i) =>
-    `<div class="chip ${v && i < 7 ? "hot" : ""}"><b>${v}</b><span>${n}</span></div>`).join("");
+    `<div class="chip ${v && i < chips.length - 1 ? "hot" : ""}"><b>${v}</b><span>${n}</span></div>`).join("");
+  checkAlarms(s);
+  renderSd(s);
+  renderOta(s);
   for (const id in TOGGLES) syncToggle(id, !!s[TOGGLES[id]]);
   if (s.ssid !== undefined) {
-    $("#wifiNow").textContent = ` · ${s.ssid} · ${s.secured ? "🔒 WPA2" : "open"}`;
+    $("#wifiNow").textContent = ` · ${s.ssid} · ${s.secured ? "🔒 WPA2" : "open"}${s.hidden ? " · hidden" : ""}`;
+    $("#wHidden").textContent = s.hidden
+      ? "“Hide Wi-Fi network” is on, so this network will NOT appear in your phone's Wi-Fi list. After saving, join it via Settings → Wi-Fi → Other… and type the new name exactly (it is case-sensitive)."
+      : "";
     if (!$("#wifiBox").open) $("#wSsid").value = s.ssid;   // don't overwrite while editing
   }
   $("#ecoNote").textContent = s.eco
@@ -311,7 +449,7 @@ function render() {
   $("#devcount").textContent = `· ${s.devices_total} visible`;
 
   const st = s.stats || {};
-  $("#stats").textContent = (s.sd ? `💾 SD session ${s.sd.sess} · ${s.sd.rows} rows · ` : "💾 no SD · ") + `adv ${st.adv} · dropped ${st.drop} · tracked ${c.tracked} · ignored ${s.ignored}` +
+  $("#stats").textContent = (s.sd?.st === "logging" ? `💾 SD session ${s.sd.sess} · ${s.sd.rows} rows · ` : `💾 ${SD_SHORT[s.sd?.st] || "no SD"} · `) + `adv ${st.adv} · dropped ${st.drop} · tracked ${c.tracked} · ignored ${s.ignored}` +
     ` · heap ${Math.round(st.heap/1024)}k · psram ${Math.round(st.psram/1024)}k`;
 
   if (lockK) { const d = byK.get(lockK); if (d) lockMeta = d; paintLockMeta(); }
@@ -319,7 +457,16 @@ function render() {
 
 // ---------------------------------------------------------------- Actions
 document.addEventListener("click", (e) => {
-  const b = e.target.closest("button[data-act]"); if (!b) return;
+  const b = e.target.closest("button[data-act]");
+  if (!b) {
+    // Tap on a device card (not a button, link or the open detail panel) toggles its detail view.
+    const card = e.target.closest(".card[data-k]");
+    if (!card || e.target.closest("a, .detail")) return;
+    openK = openK === card.dataset.k ? null : card.dataset.k;
+    send({cmd:"detail", k: openK || ""});
+    if (state) render();
+    return;
+  }
   const k = b.closest("[data-k]").dataset.k;
   if (b.dataset.act === "ignore") send({cmd:"ignore", k, on: b.dataset.on === "1"});
   if (b.dataset.act === "lock") { openLock(k); setAudio(true); }   // tap = user gesture, so audio may start
@@ -351,14 +498,148 @@ $("#wSave").addEventListener("click", () => {
     : "";
   $("#wErr").textContent = err;
   if (err) return;
+  const hid = state && state.hidden;
   const msg = `Save and restart Wi-Fi as “${ssid}” (${pass ? "password protected" : "open, no password"})?\n\n` +
-              `You'll be disconnected. Rejoin “${ssid}”${pass ? " with the new password" : ""} to get back to the dashboard.`;
+              `You'll be disconnected. ` +
+              (hid ? `The network is HIDDEN, so it won't be listed: go to Settings → Wi-Fi → Other…, type “${ssid}”` +
+                     (pass ? ", choose WPA2 and enter the new password" : "") + `.`
+                   : `Rejoin “${ssid}”${pass ? " with the new password" : ""} from your Wi-Fi list.`) +
+              `\n\nThen open http://192.168.4.1 again.`;
   if (!confirm(msg)) return;
   send({cmd: "wifi", ssid, pass});
   $("#wifiBox").open = false;
-  $("#hdr").textContent = `Wi-Fi restarting · rejoin “${ssid}”`;
+  $("#hdr").textContent = `Wi-Fi restarting · rejoin “${ssid}”${hid ? " via Other…" : ""}`;
 });
 $("#clearIgn").addEventListener("click", () => { if (confirm("Clear the whole ignore list?")) send({cmd:"clear_ignored"}); });
+
+// ---------------------------------------------------------------- Alert sound
+let soundOn = localStorage.getItem("alertSound") === "1", seenAlerts = null, seenDrones = null, alarmTimer = null;
+$("#alertSound").checked = soundOn;
+$("#alertSound").addEventListener("change", (e) => {
+  soundOn = e.target.checked;
+  localStorage.setItem("alertSound", soundOn ? "1" : "0");
+  if (soundOn) { getAudio(); chirp(); }   // tap = user gesture: unlocks audio, and confirms it works
+});
+function tone(freq, start, dur, type = "square", vol = 0.25) {
+  const ctx = getAudio(); if (!ctx) return;
+  const t = ctx.currentTime + start, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+function alarm() {
+  for (let i = 0; i < 6; i++) tone(i % 2 ? 660 : 990, i * 0.22, 0.2, "sawtooth", 0.3);
+  if (navigator.vibrate) navigator.vibrate([400, 150, 400, 150, 400]);
+}
+function chirp() {
+  tone(1400, 0, 0.08, "sine", 0.3); tone(1900, 0.1, 0.1, "sine", 0.3);
+  if (navigator.vibrate) navigator.vibrate(120);
+}
+function flashHeader() {
+  document.querySelector("header").classList.add("alarm");
+  clearTimeout(alarmTimer);
+  alarmTimer = setTimeout(() => document.querySelector("header").classList.remove("alarm"), 8000);
+}
+// Fires only for alerts/drones that appear while the page is open (not on first load).
+function checkAlarms(s) {
+  const alerts = new Set(s.alerts.map(a => a.k));
+  const drones = new Set(s.devices.filter(d => d.type === DRONE).map(d => d.k));
+  if (seenAlerts) {
+    const newAlert = [...alerts].some(k => !seenAlerts.has(k));
+    const newDrone = [...drones].some(k => !seenDrones.has(k));
+    if (newAlert) { flashHeader(); if (soundOn) alarm(); }
+    else if (newDrone && soundOn) chirp();
+  }
+  seenAlerts = alerts;
+  seenDrones = new Set([...(seenDrones || []), ...drones]);
+}
+
+// ---------------------------------------------------------------- SD card & logs
+const SD_SHORT = { none: "no SD card", notfat: "SD not FAT32", error: "SD write error", off: "SD off" };
+const SD_HELP = {
+  none: "No card detected. Check it is pushed in fully and the camera expansion board is seated, then tap Retry SD.",
+  notfat: "A card is inserted but it is not formatted FAT32 (cards over 32 GB come as exFAT). Reformat it on a computer as FAT32 / MS-DOS (FAT) with a Master Boot Record. This erases it. Then tap Retry SD.",
+  error: "Writes to the card failed (removed, full, or write-protected). Reinsert it and tap Retry SD; that starts a new session.",
+  off: "This firmware was built without SD logging.",
+  logging: "Logging a device snapshot every minute, plus alerts and drones. Each boot or retry starts a new session.",
+};
+const fmtSize = (b) => b < 1024 ? b + " B" : b < 1048576 ? (b / 1024).toFixed(1) + " KB" : (b / 1048576).toFixed(1) + " MB";
+let sdFiles = [], sdLastSt = null;
+function renderSd(s) {
+  const sd = s.sd || { st: "off" };
+  $("#sdNow").textContent = sd.st === "logging"
+    ? ` · logging session ${sd.sess} · ${sd.rows} rows${sd.mb ? " · " + (sd.mb / 1024).toFixed(0) + " GB card" : ""}`
+    : ` · ${SD_SHORT[sd.st] || sd.st}`;
+  $("#sdNow").style.color = sd.st === "logging" ? "" : "var(--amber)";
+  $("#sdHelp").textContent = SD_HELP[sd.st] || "";
+  $("#sdRetry").style.display = sd.st === "logging" || sd.st === "off" ? "none" : "";
+  $("#sdRefresh").style.display = $("#sdPurge").style.display = sd.st === "logging" ? "" : "none";
+  if (sd.st !== sdLastSt) { sdLastSt = sd.st; if ($("#sdBox").open) loadLogs(); }
+}
+async function loadLogs() {
+  if (sdLastSt !== "logging") { sdFiles = []; $("#sdFiles").innerHTML = ""; return; }
+  try {
+    const r = await fetch("/api/logs", { cache: "no-store" });
+    sdFiles = (await r.json()).files || [];
+  } catch { sdFiles = []; }
+  sdFiles.sort((a, b) => a.n < b.n ? 1 : -1);   // newest session first
+  $("#sdFiles").innerHTML = sdFiles.length ? sdFiles.map(f => `<div class="f">
+      <div><a href="/api/log?name=${encodeURIComponent(f.n)}" download="${esc(f.n)}">${esc(f.n)}</a>
+        <small> · ${fmtSize(f.s)}${f.cur ? " · current session" : ""}</small></div>
+      ${f.cur ? "" : `<button data-del="${esc(f.n)}" class="warn">Delete</button>`}
+    </div>`).join("") : '<div class="empty">No log files yet.</div>';
+}
+async function deleteLog(name) {
+  try { await fetch("/api/log/delete?name=" + encodeURIComponent(name), { method: "POST" }); } catch {}
+}
+$("#sdBox").addEventListener("toggle", () => { if ($("#sdBox").open) loadLogs(); });
+$("#sdRefresh").addEventListener("click", loadLogs);
+$("#sdRetry").addEventListener("click", () => { send({cmd:"sd_retry"}); $("#sdHelp").textContent = "Checking the card…"; });
+$("#sdFiles").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-del]"); if (!b) return;
+  if (!confirm(`Delete ${b.dataset.del} from the SD card? This can't be undone.`)) return;
+  await deleteLog(b.dataset.del); loadLogs();
+});
+$("#sdPurge").addEventListener("click", async () => {
+  const old = sdFiles.filter(f => !f.cur);
+  if (!old.length) { alert("Only the current session's files are on the card."); return; }
+  if (!confirm(`Delete ${old.length} log file(s) from earlier sessions? The current session is kept. This can't be undone.`)) return;
+  for (const f of old) await deleteLog(f.n);
+  loadLogs();
+});
+
+// ---------------------------------------------------------------- Firmware update
+let otaBusy = false;
+function renderOta(s) {
+  $("#otaNow").textContent = s.fw ? ` · built ${s.fw}` : "";
+  const locked = !s.secured;
+  $("#otaLock").textContent = locked
+    ? "Locked: set a Wi-Fi password first (Wi-Fi settings above). Updates are blocked on an open network so a passer-by can't flash the device."
+    : "Install a new firmware.bin over Wi-Fi. Keep the device powered until it restarts. A file that isn't ESP32-S3 firmware is rejected before anything is written.";
+  $("#otaFile").disabled = $("#otaGo").disabled = locked || otaBusy;
+}
+$("#otaGo").addEventListener("click", () => {
+  const f = $("#otaFile").files[0];
+  if (!f) { $("#otaMsg").textContent = "Choose the firmware.bin file first."; return; }
+  if (!/\.bin$/i.test(f.name)) { $("#otaMsg").textContent = "That isn't a .bin firmware file."; return; }
+  if (!confirm(`Install ${f.name} (${fmtSize(f.size)}) and restart? Scanning stops for about 15 seconds.`)) return;
+  const fd = new FormData(); fd.append("firmware", f, f.name);
+  const x = new XMLHttpRequest();
+  otaBusy = true; $("#otaGo").disabled = $("#otaFile").disabled = true;
+  $("#otaMsg").style.color = "var(--dim)"; $("#otaMsg").textContent = "Uploading…";
+  x.upload.onprogress = (e) => { if (e.lengthComputable) $("#otaProg").style.width = (e.loaded / e.total * 100) + "%"; };
+  x.onload = () => {
+    otaBusy = false;
+    const ok = x.status === 200;
+    $("#otaMsg").style.color = ok ? "var(--green)" : "var(--red)";
+    $("#otaMsg").textContent = ok ? "Installed. Restarting: the dashboard reconnects by itself in about 15 seconds."
+                                  : "Update failed: " + (x.responseText || "HTTP " + x.status) + ". The old firmware is still running.";
+    if (!ok) $("#otaProg").style.width = "0";
+  };
+  x.onerror = () => { otaBusy = false; $("#otaMsg").style.color = "var(--red)";
+    $("#otaMsg").textContent = "Upload interrupted. The old firmware is still running; try again."; $("#otaProg").style.width = "0"; };
+  x.open("POST", "/update"); x.send(fd);
+});
 
 // ---------------------------------------------------------------- Geiger lock
 let audioCtx = null, audioOn = false, clickTimer = null, lastEma = -100, lastAge = 0;
@@ -426,15 +707,20 @@ function click() {
   }
   clickTimer = setTimeout(click, lastAge > 5000 ? 500 : clickInterval());
 }
+// One AudioContext for Geiger clicks and alert sounds; created/resumed on a tap.
+function getAudio() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = "playback";   // iOS: play even with the silent switch on
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state !== "running") audioCtx.resume();
+  } catch { return null; }
+  return audioCtx;
+}
 function setAudio(on) {
   audioOn = on;
   $("#lkAudio").textContent = `🔊 Geiger audio: ${on ? "on" : "off"}`;
   clearTimeout(clickTimer);
-  if (on) {
-    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch {}
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    audioCtx.resume(); click();
-  }
+  if (on && getAudio()) click();
 }
 $("#lkAudio").addEventListener("click", () => setAudio(!audioOn));
 $("#lkClose").addEventListener("click", closeLock);
